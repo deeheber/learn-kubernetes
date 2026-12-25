@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reconciliation: you declare, the cluster converges · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 1 · Building blocks</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 1</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 1 · Lesson 1</span>
+      <span class="tag">35 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Reconciliation: you declare, the cluster converges</h1>
+    <p>Kubernetes has a lot of objects. Almost all of them work the same way underneath. Learn that one pattern and the rest of the course is variations on it.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Module 0 left you with a kind cluster on your laptop and a request answered through a Gateway route. This lesson uses that same cluster. If it's gone, the one-command rebuild is in Module 0, Lesson 3.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Explain desired state, observed state, and the loop that closes the gap between them.</li>
+      <li>Name which controller replaces a deleted Pod, and show it happening.</li>
+      <li>Stop a workload the right way, by changing what you asked for.</li>
+      <li>Answer "what happens when you run <code>kubectl apply</code>?" in under a minute.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#idea">The one idea</a></li>
+        <li><a href="#sim">Watch the loop work</a></li>
+        <li><a href="#chain">Who does the work</a></li>
+        <li><a href="#cluster">Do it on your cluster</a></li>
+        <li><a href="#mistake">The mistake everyone makes once</a></li>
+        <li><a href="#limits">What the loop can't fix</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="idea">The one idea</h2>
+    <p>You don't tell Kubernetes what to do. You tell it what you want to exist, and it works out the steps.</p>
+    <p>Every object you create carries two halves. The <code>spec</code> is the state you asked for. The <code>status</code> is the state the cluster currently sees. The Kubernetes docs put it plainly: the control plane <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/">actively manages every object's actual state to match the desired state</a> you supplied.</p>
+    <p>The piece that does the managing is called a controller. The docs describe it with a thermostat: you set a temperature, and the thermostat keeps switching the heat on and off to bring the room closer to it. A controller is the same kind of <a href="https://kubernetes.io/docs/concepts/architecture/controller/">control loop that never ends</a>.</p>
+
+    <p class="pull-quote">Compare what was asked for with what exists. Act on the difference. Repeat forever.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>You already rely on this. An ECS service has a desired count, and when a task stops, the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">service scheduler launches another task</a> to replace it.</p>
+      <p>The difference is reach. In ECS that loop belongs to services. In Kubernetes the same pattern runs Deployments, Services, storage, and jobs, and teams can <a href="https://kubernetes.io/docs/concepts/extend-kubernetes/operator/">write their own controllers</a> for things Kubernetes doesn't ship with.</p>
+    </aside>
+
+    <h2 id="sim">Watch the loop work</h2>
+    <p>Here's a Deployment named <code>api</code> that asks for three Pods. Break it and watch what the controller does about it.</p>
+    <ol>
+      <li>Select a Pod to delete it.</li>
+      <li>Change the replica count.</li>
+      <li>Pause the controller, delete two Pods, then turn it back on.</li>
+    </ol>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="sim-title">
+      <p class="tool-frame__title">
+        <span id="sim-title">Reconciliation simulator</span>
+        <span class="tag">Simulation, modeled on real event reasons</span>
+      </p>
+
+      <div class="btn-row">
+        <span class="stepper">
+          <button class="btn" type="button" id="sim-less" aria-label="Decrease replicas">−</button>
+          <span>replicas: <output id="sim-desired">3</output></span>
+          <button class="btn" type="button" id="sim-more" aria-label="Increase replicas">+</button>
+        </span>
+        <label class="switch"><input type="checkbox" id="sim-paused"> Pause the controller</label>
+        <button class="btn btn--ghost" type="button" id="sim-reset">Reset</button>
+      </div>
+
+      <div class="readout">
+        <span><strong id="sim-spec">3</strong>spec.replicas (desired)</span>
+        <span><strong id="sim-status">3</strong>status.readyReplicas (observed)</span>
+      </div>
+
+      <div class="pods" id="sim-pods"></div>
+      <p class="tool-frame__status" id="sim-msg" role="status" aria-live="polite"></p>
+
+      <ul class="event-log" id="sim-log" aria-label="Events, newest first"></ul>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Two things to notice. The replacement Pod has a <strong>new name</strong>. Nothing was restarted or repaired. The old Pod is gone and a different one took its place.</p>
+    <p>With the controller paused, nothing happens and the gap stays open. The cluster only acts when a loop runs, and here you can see when it does.</p>
+    <p>That pause switch only exists in this simulator. A real cluster has no such control, and <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_pause/"><code>kubectl rollout pause</code></a> is a different thing that you'll meet in Module 2.</p>
+
+    <hr class="divider">
+
+    <h2 id="chain">Who does the work</h2>
+    <p>A Deployment doesn't create Pods directly. There are three objects in a chain, and each one is watched by its own controller.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>Deployment</strong> You write this. It holds the Pod template and the replica count.<span class="chain__owns">owns a ReplicaSet per template version</span></li>
+        <li><strong>ReplicaSet</strong> Created for you. Its job is to keep <a href="https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/">a stable set of replica Pods running</a>.<span class="chain__owns">owns the Pods</span></li>
+        <li><strong>Pods</strong> Where your containers run. The ReplicaSet finds its Pods by label, and each Pod records that ReplicaSet as its owner.<span class="chain__owns">run on a node</span></li>
+      </ol>
+      <figcaption class="figure__caption">Read it left to right. When you deleted a Pod in the simulator, the ReplicaSet controller noticed and created the replacement. The Deployment controller didn't need to do anything.</figcaption>
+    </figure>
+
+    <p>The names tell you the chain. A ReplicaSet is named <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"><code>[DEPLOYMENT-NAME]-[HASH]</code></a>, and its Pods add one more random suffix. So <code>api-7c9d4b6f58-x2kqp</code> reads as Deployment <code>api</code>, ReplicaSet <code>api-7c9d4b6f58</code>, Pod <code>x2kqp</code>.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>The closest match for a ReplicaSet is an <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-revision.html">ECS service revision</a>: a read-only record of the configuration a service is deploying. A new revision in ECS, a new ReplicaSet in Kubernetes. Rollouts in Module 2 are built on this.</p>
+    </aside>
+
+    <h2 id="cluster">Do it on your cluster</h2>
+    <p>Now run it on your cluster. Save this as <code>hello.yaml</code> in a scratch folder. It's the smallest Deployment worth writing.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · hello.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello
+spec:
+  replicas: 3          # desired state
+  selector:
+    matchLabels:
+      app: hello       # which Pods are mine
+  template:
+    metadata:
+      labels:
+        app: hello     # must match the selector
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.29</code></pre>
+    </figure>
+
+    <p>Open two terminals. In the first, start watching Pods. In the second, apply the file.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 1</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl get pods --watch</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · terminal 1</span>
+      </header>
+      <pre><code>NAME                     READY   STATUS    RESTARTS   AGE
+hello-55657bbdb8-p25p6   0/1     Pending   0          0s
+hello-55657bbdb8-zg6n5   0/1     Pending   0          0s
+hello-55657bbdb8-9vk6z   0/1     Pending   0          0s
+hello-55657bbdb8-p25p6   0/1     Pending   0          0s
+hello-55657bbdb8-zg6n5   0/1     Pending   0          0s
+hello-55657bbdb8-9vk6z   0/1     Pending   0          0s
+hello-55657bbdb8-p25p6   0/1     ContainerCreating   0          0s
+hello-55657bbdb8-zg6n5   0/1     ContainerCreating   0          0s
+hello-55657bbdb8-9vk6z   0/1     ContainerCreating   0          0s
+hello-55657bbdb8-9vk6z   0/1     ContainerCreating   0          1s
+hello-55657bbdb8-p25p6   0/1     ContainerCreating   0          1s
+hello-55657bbdb8-zg6n5   0/1     ContainerCreating   0          1s
+hello-55657bbdb8-p25p6   1/1     Running             0          5s
+hello-55657bbdb8-9vk6z   1/1     Running             0          6s
+hello-55657bbdb8-zg6n5   1/1     Running             0          6s</code></pre>
+      <p class="code-block__note">Real output from a kind cluster running Kubernetes 1.37, once the file below is applied. Your Pod names will differ.</p>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f hello.yaml
+kubectl get deployment,replicaset,pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · terminal 2</span>
+      </header>
+      <pre><code>$ kubectl apply -f hello.yaml
+deployment.apps/hello created
+$ kubectl get deployment,replicaset,pods
+NAME                    READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/hello   3/3     3            3           8s
+
+NAME                               DESIRED   CURRENT   READY   AGE
+replicaset.apps/hello-55657bbdb8   3         3         3       8s
+
+NAME                         READY   STATUS    RESTARTS   AGE
+pod/hello-55657bbdb8-9vk6z   1/1     Running   0          8s
+pod/hello-55657bbdb8-p25p6   1/1     Running   0          8s
+pod/hello-55657bbdb8-zg6n5   1/1     Running   0          8s</code></pre>
+    </figure>
+
+    <p>Three Pods should reach <code>Running</code>. Now delete one. Copy a Pod name from terminal 1 and watch that terminal while you run this.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl delete pod &lt;one-pod-name&gt;
+kubectl get events --sort-by=.lastTimestamp</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · terminal 2</span>
+      </header>
+      <pre><code>$ kubectl delete pod hello-55657bbdb8-9vk6z
+pod "hello-55657bbdb8-9vk6z" deleted from m1-lab namespace
+$ kubectl get events --sort-by=.lastTimestamp
+LAST SEEN   TYPE     REASON              OBJECT                        MESSAGE
+... (output trimmed)
+7s          Normal   Scheduled           pod/hello-55657bbdb8-s4nmn    Successfully assigned m1-lab/hello-55657bbdb8-s4nmn to scores-control-plane
+7s          Normal   Killing             pod/hello-55657bbdb8-9vk6z    Stopping container web
+7s          Normal   SuccessfulCreate    replicaset/hello-55657bbdb8   Created pod: hello-55657bbdb8-s4nmn
+6s          Normal   Started             pod/hello-55657bbdb8-s4nmn    Container started
+6s          Normal   Created             pod/hello-55657bbdb8-s4nmn    Container created
+6s          Normal   Pulled              pod/hello-55657bbdb8-s4nmn    Container image "nginx:1.29" already present on machine and can be accessed by the pod</code></pre>
+      <p class="code-block__note">Captured in a namespace named m1-lab. Yours will say default.</p>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · terminal 1</span>
+      </header>
+      <pre><code>hello-55657bbdb8-9vk6z   1/1     Terminating         0          11s
+hello-55657bbdb8-s4nmn   0/1     Pending             0          0s
+hello-55657bbdb8-9vk6z   1/1     Terminating         0          11s
+hello-55657bbdb8-s4nmn   0/1     Pending             0          0s
+hello-55657bbdb8-s4nmn   0/1     ContainerCreating   0          0s
+hello-55657bbdb8-9vk6z   0/1     Completed           0          12s
+hello-55657bbdb8-s4nmn   0/1     ContainerCreating   0          1s
+hello-55657bbdb8-s4nmn   1/1     Running             0          1s
+hello-55657bbdb8-9vk6z   0/1     Completed           0          12s
+hello-55657bbdb8-9vk6z   0/1     Completed           0          12s</code></pre>
+    </figure>
+
+    <p>The events show what the controller did. Look for a <code>SuccessfulCreate</code> from the ReplicaSet right after the Pod you deleted was killed.</p>
+
+    <h3>Change what you want</h3>
+    <p>Scaling is the same loop pointed at a new number. Edit the file, then apply it again.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · hello.yaml</span>
+      </header>
+      <pre><code>spec:
+<span class="diff-del">-  replicas: 3</span><span class="diff-add">+  replicas: 5</span>  selector:</code></pre>
+    </figure>
+
+    <p>There's also an imperative shortcut, <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_scale/"><code>kubectl scale</code></a>. It's handy for a quick test. The catch is that your file still says 3, so the next <code>kubectl apply</code> quietly scales you back. This course edits the file.</p>
+
+    <h2 id="mistake">The mistake everyone makes once</h2>
+    <p>You want the app off for a while, so you delete its Pods.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · doesn't do what you want</span>
+      </header>
+      <pre><code class="language-bash">kubectl delete pods -l app=hello</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl delete pods -l app=hello
+pod "hello-55657bbdb8-p25p6" deleted from m1-lab namespace
+pod "hello-55657bbdb8-s4nmn" deleted from m1-lab namespace
+pod "hello-55657bbdb8-zg6n5" deleted from m1-lab namespace
+$ kubectl get pods
+NAME                     READY   STATUS    RESTARTS   AGE
+hello-55657bbdb8-kj7gq   1/1     Running   0          9s
+hello-55657bbdb8-kkvg7   1/1     Running   0          9s
+hello-55657bbdb8-p6gq6   1/1     Running   0          9s</code></pre>
+    </figure>
+
+    <p>They come straight back, with new names. You deleted what exists. You didn't change what was asked for, so the loop did its job.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ The fix</span>
+      <p>Change the desired state. Set <code>replicas: 0</code> and apply to keep the Deployment but run nothing. Or remove the Deployment itself with <code>kubectl delete -f hello.yaml</code>, which takes its ReplicaSet and Pods with it.</p>
+    </aside>
+
+    <p>When something in a cluster "keeps coming back", this is nearly always why. Find the owner and change that.</p>
+
+    <h2 id="limits">What the loop can't fix</h2>
+    <p>Reconciliation gives you the number of Pods you asked for. It doesn't make them work. If your container exits on startup, the kubelet restarts it with a growing delay, and you'll see <a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/"><code>CrashLoopBackOff</code></a> in the status column.</p>
+    <p>That's the loop doing exactly what it was told, over and over, with a broken input. The break-and-fix lab at the end of this module has you cause four of these on purpose and diagnose each one.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up</span>
+      <p>Run <code>kubectl delete -f hello.yaml</code> before you move on. The next lesson starts from an empty namespace.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. A Deployment asks for three replicas. You delete one Pod. What happens?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>The Pod is restarted on the same node with the same name.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>The ReplicaSet controller sees two Pods where it wants three and creates a new one.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Nothing, until you run <code>kubectl apply</code> again.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. It's a new Pod with a new name, created by the ReplicaSet controller." data-wrong="Not quite. Try the simulator again and watch the name of the replacement."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. A teammate deletes every Pod to stop an app overnight. They all come back. What should they have done?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Deleted the Pods faster, with <code>--force</code>.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Deleted the ReplicaSet.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Changed the desired state: scale the Deployment to zero, or delete the Deployment.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Change what's asked for, at the top of the ownership chain." data-wrong="Not quite. Whatever owns the thing you deleted will put it back. Go one level up."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. Where does an object record what you asked for, and where does it record what's true right now?</legend>
+        <label><input type="radio" name="q3" value="a"> <span><code>spec</code> is what you asked for. <code>status</code> is what the cluster observes.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span><code>metadata</code> is what you asked for. <code>spec</code> is what the cluster observes.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Both live in <code>spec</code>, and the events show the difference.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Next time a Deployment is running, read both halves with kubectl get deployment -o yaml." data-wrong="Not quite. Look back at the first section, where the two halves are named."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"What happens when you run <code>kubectl apply</code> on a Deployment?" Answer in under a minute, without notes. Then compare with the recap below. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li><code>kubectl apply</code> stores your desired state. It doesn't start anything itself.</li>
+      <li>Controllers watch for a gap between <code>spec</code> and <code>status</code> and act to close it, continuously.</li>
+      <li>Deployment owns ReplicaSet, ReplicaSet owns Pods. Replacements are new Pods, never repaired old ones.</li>
+      <li>To change what runs, change the desired state at the owner. Deleting the result just triggers the loop.</li>
+      <li>The loop guarantees the count, and says nothing about whether your app works.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m1-l1" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (7)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/">Objects in Kubernetes</a>. The Kubernetes Authors, kubernetes.io. Spec, status, and desired state.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/architecture/controller/">Controllers</a>. The Kubernetes Authors, kubernetes.io. Control loops and the thermostat comparison.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/">ReplicaSet</a>. The Kubernetes Authors, kubernetes.io. Purpose, and how Pods record their owner.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. ReplicaSet naming and the pod-template-hash.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/">Pod Lifecycle</a>. The Kubernetes Authors, kubernetes.io. Container restarts and CrashLoopBackOff.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">Amazon ECS services</a>. Amazon Web Services, ECS Developer Guide. The service scheduler replacing stopped tasks.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-revision.html">Amazon ECS service revisions</a>. Amazon Web Services, ECS Developer Guide. What a service revision records.</li>
+      </ul>
+      <p>Also linked: <a href="https://kubernetes.io/docs/concepts/extend-kubernetes/operator/">Operator pattern</a>, <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_scale/">kubectl scale</a>, and <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_pause/">kubectl rollout pause</a> (kubernetes.io). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-00-orientation/lesson-03-local-cluster.html">← Module 0 · A local cluster</a>
+      <a class="btn" href="lesson-02-pods-deployments-services.html">Pods, Deployments, and Services →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var RS = "api-7c9d4b6f58";
+  var ALPHABET = "bcdfghjklmnpqrstvwxz2456789";
+  var MAX = 6;
+  var desired, pods, paused;
+
+  var el = function (id) { return document.getElementById(id); };
+  var podsEl = el("sim-pods"), logEl = el("sim-log"), msgEl = el("sim-msg");
+
+  function suffix() {
+    var s = "";
+    for (var i = 0; i < 5; i++) s += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+    return s;
+  }
+
+  function log(source, reason, message) {
+    var li = document.createElement("li");
+    li.textContent = source + "  " + reason + "  " + message;
+    logEl.insertBefore(li, logEl.firstChild);
+    while (logEl.children.length > 40) logEl.removeChild(logEl.lastChild);
+  }
+
+  function live() { return pods.filter(function (p) { return p.status !== "Terminating"; }); }
+  function ready() { return pods.filter(function (p) { return p.status === "Running"; }); }
+
+  function addPod(status) {
+    var pod = { name: RS + "-" + suffix(), status: status };
+    pods.push(pod);
+    return pod;
+  }
+
+  function startPod(pod) {
+    log("replicaset-controller", "SuccessfulCreate", "Created pod: " + pod.name);
+    setTimeout(function () {
+      if (pods.indexOf(pod) === -1 || pod.status !== "Pending") return;
+      pod.status = "ContainerCreating";
+      log("default-scheduler", "Scheduled", "Successfully assigned default/" + pod.name + " to kind-control-plane");
+      render();
+    }, 700);
+    setTimeout(function () {
+      if (pods.indexOf(pod) === -1 || pod.status !== "ContainerCreating") return;
+      pod.status = "Running";
+      log("kubelet", "Started", "Started container api in " + pod.name);
+      render();
+    }, 1700);
+  }
+
+  function stopPod(pod, byController) {
+    if (pod.status === "Terminating") return;
+    pod.status = "Terminating";
+    if (byController) log("replicaset-controller", "SuccessfulDelete", "Deleted pod: " + pod.name);
+    log("kubelet", "Killing", "Stopping container api in " + pod.name);
+    render();
+    setTimeout(function () {
+      var at = pods.indexOf(pod);
+      if (at !== -1) pods.splice(at, 1);
+      render();
+    }, 1100);
+  }
+
+  function reconcile() {
+    if (paused) return;
+    var have = live().length;
+    if (have < desired) {
+      for (var i = have; i < desired; i++) startPod(addPod("Pending"));
+      render();
+    } else if (have > desired) {
+      live().slice(desired).forEach(function (p) { stopPod(p, true); });
+    }
+  }
+
+  function render() {
+    el("sim-desired").textContent = desired;
+    el("sim-spec").textContent = desired;
+    el("sim-status").textContent = ready().length;
+
+    var hadFocus = podsEl.contains(document.activeElement) ? document.activeElement.getAttribute("data-name") : null;
+    podsEl.textContent = "";
+    pods.forEach(function (pod) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "pod" + (pod.status === "Running" ? "" : pod.status === "Terminating" ? " pod--terminating" : " pod--pending");
+      b.disabled = pod.status === "Terminating";
+      b.setAttribute("data-name", pod.name);
+      b.setAttribute("aria-label", "Delete Pod " + pod.name + ", status " + pod.status);
+      var mark = pod.status === "Running" ? "✓ " : pod.status === "Terminating" ? "✕ " : "… ";
+      var st = document.createElement("span");
+      st.className = "pod__status";
+      st.textContent = mark + pod.status;
+      var nm = document.createElement("span");
+      nm.className = "pod__name";
+      nm.textContent = pod.name.slice(RS.length + 1);
+      b.appendChild(st);
+      b.appendChild(nm);
+      b.addEventListener("click", function () { stopPod(pod, false); });
+      podsEl.appendChild(b);
+    });
+    if (hadFocus) {
+      var keep = podsEl.querySelector('[data-name="' + hadFocus + '"]:not(:disabled)') || podsEl.querySelector(".pod:not(:disabled)");
+      if (keep) keep.focus();
+    }
+
+    var gap = desired - ready().length;
+    var settling = pods.some(function (p) { return p.status !== "Running"; });
+    if (gap === 0 && !settling) msgEl.textContent = "Observed matches desired. The loop has nothing to do.";
+    else if (paused) msgEl.textContent = "Drift: desired " + desired + ", ready " + ready().length + ". The controller is paused, so nobody is acting on it.";
+    else msgEl.textContent = "Drift: desired " + desired + ", ready " + ready().length + ". The controller is closing the gap.";
+  }
+
+  function scale(to) {
+    if (to < 0 || to > MAX || to === desired) return;
+    log("deployment-controller", "ScalingReplicaSet", "Scaled " + (to > desired ? "up" : "down") + " replica set " + RS + " from " + desired + " to " + to);
+    desired = to;
+    render();
+  }
+
+  function reset() {
+    desired = 3; pods = []; paused = false;
+    el("sim-paused").checked = false;
+    logEl.textContent = "";
+    for (var i = 0; i < 3; i++) addPod("Running");
+    render();
+  }
+
+  el("sim-less").addEventListener("click", function () { scale(desired - 1); });
+  el("sim-more").addEventListener("click", function () { scale(desired + 1); });
+  el("sim-reset").addEventListener("click", reset);
+  el("sim-paused").addEventListener("change", function (e) { paused = e.target.checked; render(); });
+
+  reset();
+  setInterval(reconcile, 900);
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

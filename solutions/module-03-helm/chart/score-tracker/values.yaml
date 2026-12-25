@@ -1,0 +1,78 @@
+# Defaults suit a local kind cluster. Each environment overrides a few of
+# these in its own values file.
+
+image:
+  # Defaults to the chart's appVersion.
+  tag: ""
+  api:
+    repository: score-api
+    # Set a digest to pin exactly what runs, for example "sha256:abc...".
+    # A digest wins over the tag.
+    digest: ""
+  worker:
+    repository: score-worker
+    digest: ""
+
+league:
+  name: pwhl
+  followedTeams: SEA
+  feed:
+    baseUrl: https://lscluster.hockeytech.com/feed/index.php
+    clientCode: pwhl
+    leagueId: "1"
+    # Name of an existing Secret with the feed's access key under "key".
+    # The chart never creates it, so the key stays out of values files.
+    existingSecret: feed
+
+api:
+  replicas: 2
+  pageTitle: PWHL score tracker
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 192Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 60
+
+worker:
+  timeZone: America/Los_Angeles
+  scoresSchedule: "15 */4 * * *"
+  standingsSchedule: "45 7,23 * * *"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 192Mi
+
+database:
+  # "internal" runs Postgres in the cluster as a StatefulSet.
+  # "external" connects to a database that already exists, such as RDS.
+  mode: internal
+  name: scores
+  user: scores
+  internal:
+    # Name of an existing Secret with the password under "password".
+    existingSecret: postgres
+    storage: 1Gi
+  external:
+    host: ""
+    port: 5432
+    # Secrets Manager secret holding the password. The Pods read it with their
+    # own AWS identity, so no password reaches the cluster.
+    secretArn: ""
+
+notify:
+  # "log" writes alerts to the worker's log. "sns" publishes them to a topic.
+  mode: log
+  snsTopicArn: ""
+
+gateway:
+  enabled: true
+  # cloud-provider-kind locally. On EKS Auto Mode, the class from cluster-setup.
+  className: cloud-provider-kind

@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Postgres with a StatefulSet and a volume · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 2 · The project on raw manifests</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 2</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 2 · Lesson 2</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Postgres with a StatefulSet and a volume</h1>
+    <p>Everything you've run so far could be thrown away and replaced. A database can't. This lesson is about the two things a replaceable Pod doesn't have: a name that stays the same, and a disk that outlives it.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Both images are on your kind node. Now you start writing the project's manifests in <code>project/k8s/</code>. This lesson writes the first two files: the namespace and the database. The api and the worker both need the database, so it goes first.</p>
+    </aside>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ This is the laptop database</span>
+      <p>Running Postgres inside the cluster is a development setup. It has one copy, no backups, and its disk is a directory on your kind node. On EKS, in Module 4, the course uses RDS and this StatefulSet isn't deployed at all.</p>
+      <p>It's still worth writing once. StatefulSets and volumes come up in interviews, and plenty of teams run other stateful software this way.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Say what a StatefulSet gives a Pod that a Deployment doesn't.</li>
+      <li>Explain why a StatefulSet needs a headless Service.</li>
+      <li>Trace a volume from <code>volumeClaimTemplates</code> to a PersistentVolumeClaim, a PersistentVolume, and a StorageClass.</li>
+      <li>Create a Secret by hand so a password never lands in a file.</li>
+      <li>Prove that data survives a deleted Pod.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#namespace">A namespace for the project</a></li>
+        <li><a href="#why">Why not a Deployment</a></li>
+        <li><a href="#secret">The password, created by hand</a></li>
+        <li><a href="#service">The headless Service</a></li>
+        <li><a href="#statefulset">The StatefulSet, piece by piece</a></li>
+        <li><a href="#apply">Apply it and look</a></li>
+        <li><a href="#storage">Where the disk came from</a></li>
+        <li><a href="#survive">Prove the data survives</a></li>
+        <li><a href="#limits">What this setup doesn't give you</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="namespace">A namespace for the project</h2>
+    <p>Start with the smallest manifest in the course. Save it as <code>project/k8s/00-namespace.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/00-namespace.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Namespace
+metadata:
+  name: scores</code></pre>
+    </figure>
+
+    <p>The file names start with a number so that a directory listing reads in the order things depend on each other. Every other manifest in this module sets <code>namespace: scores</code>, and every command passes <code>-n scores</code>. Apply it from <code>project/k8s</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">cd project/k8s
+kubectl apply -f 00-namespace.yaml</code></pre>
+      <p class="code-block__note">Prints <code>namespace/scores created</code>.</p>
+    </figure>
+
+    <h2 id="why">Why not a Deployment</h2>
+    <p>You could run Postgres from a Deployment with a volume attached. With one replica it would even work. The trouble is what a Deployment promises, which is interchangeable Pods. Any Pod can be replaced by any other, with a new random name, in any order.</p>
+    <p>A <a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSet</a> makes a different promise. Each Pod gets a sticky identity: a fixed name ending in a number, and its own storage that follows that name. Try both below.</p>
+    <ol>
+      <li>Select the Pod to delete it, and compare the name that comes back.</li>
+      <li>Raise the replicas and look at which claim each Pod mounts.</li>
+      <li>Switch to the other controller and do it again.</li>
+    </ol>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="ss-title">
+      <p class="tool-frame__title">
+        <span id="ss-title">Identity and storage: Deployment or StatefulSet</span>
+        <span class="tag">Simulation</span>
+      </p>
+
+      <div class="btn-row" role="group" aria-label="Controller" id="ss-mode">
+        <button class="btn" type="button" data-value="deploy" aria-pressed="false">Deployment with one claim</button>
+        <button class="btn" type="button" data-value="sts" aria-pressed="true">StatefulSet with a claim template</button>
+      </div>
+
+      <div class="btn-row">
+        <span class="stepper">
+          <button class="btn" type="button" id="ss-less" aria-label="Decrease replicas">−</button>
+          <span>replicas: <output id="ss-replicas">1</output></span>
+          <button class="btn" type="button" id="ss-more" aria-label="Increase replicas">+</button>
+        </span>
+        <button class="btn btn--ghost" type="button" id="ss-reset">Reset</button>
+      </div>
+
+      <div class="pods" id="ss-pods"></div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Pod name</th><th>Volume claim</th></tr></thead>
+          <tbody id="ss-rows"></tbody>
+        </table>
+      </div>
+      <p class="tool-frame__status" id="ss-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Three behaviours to take from that, each from the StatefulSet docs:</p>
+    <ul>
+      <li>Pods are named <code>[STATEFULSET-NAME]-[ORDINAL]</code>, starting at zero. A replacement keeps the name.</li>
+      <li>Each Pod gets its own claim, built from a template. A replacement mounts the same one.</li>
+      <li>Scaling down or deleting the StatefulSet <a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">doesn't delete the volumes</a>. Kubernetes chooses data safety over tidiness here.</li>
+    </ul>
+    <p>The Deployment side of the simulator shows the real hazard. Several Pods on one node <a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">can mount the same <code>ReadWriteOnce</code> volume</a>, so nothing stops two database processes from opening one data directory.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Replicas aren't replication</span>
+      <p>Setting <code>replicas: 2</code> on this StatefulSet wouldn't give you a primary and a standby. It would give you two separate, empty databases that know nothing about each other. Replication is Postgres configuration, and this course doesn't do it. The project runs one replica.</p>
+    </aside>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>ECS can give tasks storage. A service can <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html">attach an EBS volume to each task</a>, and tasks can mount a shared <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/efs-volumes.html">EFS file system</a>.</p>
+      <p>There's no real ECS equivalent of a StatefulSet, with a stable name per task and a volume that follows that name. That gap is one reason ECS teams put databases in RDS, and it's what this course does on AWS too.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="secret">The password, created by hand</h2>
+    <p>Postgres needs a password, and the api and worker need the same one. It goes in a Secret. This course creates that Secret with a command, not a manifest, so the value is never written to a file that could be committed.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores create secret generic postgres \
+  --from-literal=password="$(openssl rand -hex 16)"
+kubectl -n scores describe secret postgres</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>secret/postgres created
+Name:         postgres
+Namespace:    scores
+Labels:       &lt;none&gt;
+Annotations:  &lt;none&gt;
+
+Type:  Opaque
+
+Data
+====
+password:  32 bytes</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_secret_generic/"><code>kubectl create secret generic</code></a> builds the Secret from the value you pass. <code>openssl rand -hex 16</code> makes 32 random characters, and you never see them. <code>describe</code> shows the size and not the value, which is what you want on a shared screen.</p>
+    <p>Don't read more protection into it than there is. A Secret's value is base64 encoded, and by default it's <a href="https://kubernetes.io/docs/concepts/configuration/secret/">stored unencrypted in the cluster's data store</a>. Anyone who can read Secrets in the namespace can read the password. What you've gained is that it's out of your Git history.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Make it once</span>
+      <p>The Postgres image uses <code>POSTGRES_PASSWORD</code> only when it initializes an <a href="https://github.com/docker-library/docs/blob/master/postgres/README.md">empty data directory</a>. If you later delete this Secret and create a new random one while the volume still exists, the database keeps the old password and the api can't log in. To start over, delete the volume claim as well. The end of this lesson shows how.</p>
+    </aside>
+
+    <h2 id="service">The headless Service</h2>
+    <p>Now the database manifest. Create <code>project/k8s/10-postgres.yaml</code> and build it up from the five pieces below, in order. The first piece is a Service.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/10-postgres.yaml · part 1 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml"># The password lives in a Secret named "postgres" that you create by hand, so
+# it never lands in a file:
+#   kubectl -n scores create secret generic postgres --from-literal=password="$(openssl rand -hex 16)"
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: scores
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  # Headless: a StatefulSet's Pods get stable DNS names through this Service.
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+---</code></pre>
+    </figure>
+
+    <p>The line that matters is <code>clusterIP: None</code>. A normal Service gets a virtual IP and spreads connections across its Pods. A <a href="https://kubernetes.io/docs/concepts/services-networking/service/">headless Service</a> gets no virtual IP. Its DNS name answers with the Pod addresses themselves.</p>
+    <p>That's what a database wants. You don't load balance across database Pods, you connect to a specific one. A StatefulSet <a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">requires a headless Service</a> for this reason: it's what gives each Pod a DNS name of its own, in the form <code>postgres-0.postgres</code>.</p>
+    <p>The label key <code>app.kubernetes.io/name</code> is one of the <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">recommended labels</a>. The project uses it everywhere in place of a bare <code>app</code>, because tools and other teams already know to look for it.</p>
+
+    <h2 id="statefulset">The StatefulSet, piece by piece</h2>
+    <p>The top of a StatefulSet looks like a Deployment with one extra field.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/10-postgres.yaml · part 2 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: scores
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+    spec:
+      securityContext:
+        fsGroup: 70</code></pre>
+    </figure>
+
+    <ul>
+      <li><strong><code>serviceName: postgres</code></strong> names the headless Service you just wrote. It's how the StatefulSet knows which Service governs its Pods' DNS names.</li>
+      <li><strong><code>selector</code> and the template labels</strong> must match, exactly as in a Deployment.</li>
+      <li><strong><code>fsGroup: 70</code></strong> asks Kubernetes to <a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">make the mounted volume belong to group 70</a>, on volume types that support it. In this image, 70 is the <code>postgres</code> user and group. You won't see a difference on kind, where the volume is a world-writable directory. It matters on a real disk that arrives owned by root.</li>
+    </ul>
+
+    <p>Next, the container and its environment.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/10-postgres.yaml · part 3 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: scores
+            - name: POSTGRES_USER
+              value: scores
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: password</code></pre>
+    </figure>
+
+    <p>The first three variables tell the image what to create on first start: a database named <code>scores</code>, owned by a user named <code>scores</code>. The password isn't a value in the file. <code>secretKeyRef</code> tells the kubelet to read the <code>password</code> key from the <code>postgres</code> Secret and inject it when the container starts.</p>
+
+    <h3>Where the data goes, and why the mount sits above it</h3>
+    <p>The next part mounts the volume at <code>/var/lib/postgresql</code>. The Postgres 18 image keeps its files two levels below that, in <code>/var/lib/postgresql/18/docker</code>. You'll see that path for yourself in a few minutes. So the mount point is the parent of the data directory, not the data directory itself.</p>
+    <p>That gap prevents a failure you'd otherwise meet on your first real disk. A freshly formatted disk often isn't empty. An ext4 file system, a common choice for a cloud disk, starts with a <code>lost+found</code> directory in it. Postgres's setup tool <a href="https://www.postgresql.org/docs/18/creating-cluster.html">refuses to run if the data directory already contains files</a>, so a container whose data directory was the mount point would exit on its first start. The same page gives the fix as best practice: don't use a mount point as the data directory, use a directory inside it.</p>
+    <p>Images for Postgres 17 and older kept their data in <code>/var/lib/postgresql/data</code>, and manifests written for them mount the volume there and set a <code>PGDATA</code> variable to get the same gap. You'll see that pattern in older repos. With 18 the image's default layout does it for you.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/10-postgres.yaml · part 4 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "scores", "-d", "scores"]
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi</code></pre>
+    </figure>
+
+    <ul>
+      <li><strong><code>volumeMounts</code></strong> says where the volume named <code>data</code> appears inside the container. Nothing in this file defines a volume called <code>data</code> yet. The last piece does.</li>
+      <li><strong><code>readinessProbe</code></strong> is an <code>exec</code> probe. The kubelet <a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/">runs the command inside the container</a> every five seconds, and exit code 0 means ready. <a href="https://www.postgresql.org/docs/18/app-pg-isready.html"><code>pg_isready</code></a> ships with Postgres and exits 0 when the server accepts connections.</li>
+      <li><strong><code>resources</code></strong> follows the rule from Module 1: a request for CPU and memory, a limit on memory only.</li>
+    </ul>
+
+    <p>There's no liveness probe, and that's a choice. A liveness failure restarts the container, and a restart is rarely what a struggling database needs. This course leaves it off for Postgres.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/10-postgres.yaml · part 5 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi</code></pre>
+    </figure>
+
+    <p>Mind the indentation. <code>volumeClaimTemplates</code> lines up with <code>template</code>, because it belongs to the StatefulSet and not to the Pod. For each Pod, the controller creates a PersistentVolumeClaim from this template, named <code>data-postgres-0</code> for the first one, and mounts it as the volume called <code>data</code>.</p>
+    <p>The claim asks for 1Gi that one node can mount read-write. It doesn't say which StorageClass to use, so it gets the cluster's default. That omission is deliberate, and you'll see why below.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">If you get stuck</span>
+      <p>The tested version of this file is <code>solutions/module-02-manifests/k8s/10-postgres.yaml</code>. Compare yours against it with <code>diff</code> when something won't apply. Write your own first.</p>
+    </aside>
+
+    <h2 id="apply">Apply it and look</h2>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f 10-postgres.yaml
+kubectl -n scores rollout status statefulset/postgres
+kubectl -n scores get statefulset,pods,service,pvc</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>service/postgres created
+statefulset.apps/postgres created
+Waiting for 1 pods to be ready...
+partitioned roll out complete: 1 new pods have been updated...
+NAME                        READY   AGE
+statefulset.apps/postgres   1/1     5s
+
+NAME             READY   STATUS    RESTARTS   AGE
+pod/postgres-0   1/1     Running   0          5s
+
+NAME               TYPE        CLUSTER-IP   EXTERNAL-IP   PORT(S)    AGE
+service/postgres   ClusterIP   None         &lt;none&gt;        5432/TCP   5s
+
+NAME                                    STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/data-postgres-0   Bound    pvc-0118c07f-c82a-49a9-83df-04bce3e16dc1   1Gi        RWO            standard       &lt;unset&gt;                 5s</code></pre>
+      <p class="code-block__note">Real output from the course's cluster. The image was already on the node. Your first run also pulls <code>postgres:18-alpine</code>, so it takes longer.</p>
+    </figure>
+
+    <p>Read it against what you wrote. The Pod is <code>postgres-0</code>, with no random suffix. The Service has <code>None</code> where a cluster IP would be. And there's a claim named <code>data-postgres-0</code> that you never wrote a manifest for, already <code>Bound</code> to a volume.</p>
+
+    <h3>One failed probe is normal</h3>
+    <p>Look at the Pod's events with <code>kubectl -n scores describe pod postgres-0</code>. You'll find a warning.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, the Events section</span>
+      </header>
+      <pre><code>  Type     Reason     Age   From               Message
+  ----     ------     ----  ----               -------
+  Normal   Scheduled  1s    default-scheduler  Successfully assigned scores/postgres-0 to scores-control-plane
+  Normal   Pulled     1s    kubelet            spec.containers{postgres}: Container image "postgres:18-alpine" already present on machine and can be accessed by the pod
+  Normal   Created    1s    kubelet            spec.containers{postgres}: Container created
+  Normal   Started    1s    kubelet            spec.containers{postgres}: Container started
+  Warning  Unhealthy  1s    kubelet            spec.containers{postgres}: Readiness probe failed: /run/postgresql:5432 - no response</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>The kubelet asked in the first second, before Postgres had finished setting up its data directory, and <code>pg_isready</code> said no. A few seconds later it said yes and the Pod turned <code>1/1</code>. A readiness failure during startup is normal. The probe is doing its job, which is to keep traffic away until the answer is yes.</p>
+
+    <h2 id="storage">Where the disk came from</h2>
+    <p>You asked for storage with a claim. Something had to supply it. Three objects are involved, and the split between them is the part worth learning.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>PersistentVolumeClaim</strong> A request: "1Gi, one node, read-write." Lives in your namespace. Yours came from the template.<span class="chain__owns">binds to one PersistentVolume</span></li>
+        <li><strong>PersistentVolume</strong> The actual piece of storage, as a cluster-wide object. Created for you in this case.<span class="chain__owns">provisioned by a StorageClass</span></li>
+        <li><strong>StorageClass</strong> A recipe for making volumes: which provisioner, which settings. Set up once per cluster.<span class="chain__owns">kind ships one, marked default</span></li>
+      </ol>
+      <figcaption class="figure__caption">Read it left to right. The app's manifest only ever mentions the claim. What kind of disk sits behind it is the cluster's business, and that's why one manifest can run on kind and on EKS.</figcaption>
+    </figure>
+
+    <p>The docs describe the split as <a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">separating how storage is provided from how it's consumed</a>. Creating a volume on demand when a claim appears is called <a href="https://kubernetes.io/docs/concepts/storage/dynamic-provisioning/">dynamic provisioning</a>. Look at the other two objects.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl get storageclass
+kubectl get pv</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                 PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+standard (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  60m
+
+NAME                                       CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                            STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
+pvc-0118c07f-c82a-49a9-83df-04bce3e16dc1   1Gi        RWO            Delete           Bound    scores/data-postgres-0           standard       &lt;unset&gt;                          2s</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>Four columns of the <a href="https://kubernetes.io/docs/concepts/storage/storage-classes/">StorageClass</a> are worth reading.</p>
+    <ul>
+      <li><strong><code>(default)</code></strong> is why your claim didn't have to name a class. A claim with no <code>storageClassName</code> gets the default one.</li>
+      <li><strong><code>PROVISIONER</code></strong> is the program that makes volumes. On kind it creates a directory on the node. On EKS a different provisioner creates EBS volumes.</li>
+      <li><strong><code>RECLAIMPOLICY: Delete</code></strong> means that when the claim is deleted, the volume and its data go too.</li>
+      <li><strong><code>WaitForFirstConsumer</code></strong> means the volume isn't created until a Pod that uses the claim is scheduled, so the disk ends up where the Pod is.</li>
+    </ul>
+
+    <p>You can watch that last one happen in the claim's events.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores get events --field-selector involvedObject.name=data-postgres-0 \
+  -o custom-columns=REASON:.reason,MESSAGE:.message</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>REASON                  MESSAGE
+WaitForFirstConsumer    waiting for first consumer to be created before binding
+ExternalProvisioning    Waiting for a volume to be created either by the external provisioner 'rancher.io/local-path' or manually by the system administrator. If volume creation is delayed, please verify that the provisioner is running and correctly registered.
+Provisioning            External provisioner is provisioning volume for claim "scores/data-postgres-0"
+ProvisioningSucceeded   Successfully provisioned volume pvc-0118c07f-c82a-49a9-83df-04bce3e16dc1</code></pre>
+      <p class="code-block__note">Real output from the course's cluster. Events don't last long, so run this soon after the apply.</p>
+    </figure>
+
+    <p>So a claim that sits in <code>Pending</code> for a moment with <code>WaitForFirstConsumer</code> is healthy. It's waiting for its Pod. A claim that stays <code>Pending</code> with a provisioning error is a different story, and you'll cause one on purpose in Lesson 5.</p>
+
+    <h2 id="survive">Prove the data survives</h2>
+    <p>Now test that the data persists. First, see where Postgres put its files and who owns them.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores exec postgres-0 -- ls -ldn /var/lib/postgresql /var/lib/postgresql/18/docker</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>drwxrwxrwx    3 0        0             4096 Dec 24 22:26 /var/lib/postgresql
+drwx------   19 70       0             4096 Dec 24 22:27 /var/lib/postgresql/18/docker</code></pre>
+      <p class="code-block__note">Real output from the course's cluster. The mount point is the kind node's plain directory. The data directory two levels down belongs to user 70.</p>
+    </figure>
+
+    <p>Now write a row, note the Pod's IP, and look up its two DNS names.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores exec postgres-0 -- psql -U scores -d scores \
+  -c "CREATE TABLE keepsake (note text); INSERT INTO keepsake VALUES ('written before the Pod was deleted');"
+kubectl -n scores get pod postgres-0 -o wide
+kubectl -n scores exec postgres-0 -- getent hosts postgres postgres-0.postgres.scores.svc.cluster.local</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>CREATE TABLE
+INSERT 0 1
+NAME         READY   STATUS    RESTARTS   AGE   IP            NODE                   NOMINATED NODE   READINESS GATES
+postgres-0   1/1     Running   0          14s   10.244.0.57   scores-control-plane   &lt;none&gt;           &lt;none&gt;
+10.244.0.57       postgres.scores.svc.cluster.local  postgres.scores.svc.cluster.local postgres
+10.244.0.57       postgres-0.postgres.scores.svc.cluster.local  postgres-0.postgres.scores.svc.cluster.local</code></pre>
+      <p class="code-block__note">Real output from the course's cluster. Your IP will differ.</p>
+    </figure>
+
+    <p>Both names resolve straight to the Pod's own IP. That's the headless Service at work. The name <code>postgres</code> resolves to the Pod's own address, with no virtual address in front of it. The longer name is the per-Pod one. Its full form is <a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/"><code>pod.service.namespace.svc.cluster.local</code></a>.</p>
+    <p>Now delete the Pod and look again.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores delete pod postgres-0
+kubectl -n scores get pods,pvc -o wide
+kubectl -n scores exec postgres-0 -- psql -U scores -d scores -c "SELECT note FROM keepsake;"</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod "postgres-0" deleted from scores namespace
+NAME             READY   STATUS    RESTARTS   AGE   IP            NODE                   NOMINATED NODE   READINESS GATES
+pod/postgres-0   1/1     Running   0          8s    10.244.0.58   scores-control-plane   &lt;none&gt;           &lt;none&gt;
+
+NAME                                    STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE   VOLUMEMODE
+persistentvolumeclaim/data-postgres-0   Bound    pvc-0118c07f-c82a-49a9-83df-04bce3e16dc1   1Gi        RWO            standard       &lt;unset&gt;                 23s   Filesystem
+                note
+------------------------------------
+ written before the Pod was deleted
+(1 row)</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>Compare before and after.</p>
+    <ul>
+      <li><strong>Same name.</strong> <code>postgres-0</code> came back as <code>postgres-0</code>, eight seconds old.</li>
+      <li><strong>Same volume.</strong> The claim is the same <code>pvc-0118c07f…</code>, and it's older than the Pod.</li>
+      <li><strong>Same data.</strong> The row is still there.</li>
+      <li><strong>Different IP.</strong> <code>10.244.0.57</code> became <code>10.244.0.58</code>.</li>
+    </ul>
+    <p>That last line is why the api will connect to the name <code>postgres</code> and never to an address. The IP is the one part of a StatefulSet Pod's identity that isn't stable. Tidy up with <code>kubectl -n scores exec postgres-0 -- psql -U scores -d scores -c "DROP TABLE keepsake;"</code>.</p>
+
+    <h2 id="limits">What this setup doesn't give you</h2>
+    <p>Be clear about what you just proved. The data survived a deleted Pod. It wouldn't survive these:</p>
+    <ul>
+      <li><strong>Deleting the cluster.</strong> The volume is a directory inside the kind node. <code>kind delete cluster</code> takes it with it.</li>
+      <li><strong>Deleting the claim.</strong> The reclaim policy is <code>Delete</code>.</li>
+      <li><strong>A bad migration or a dropped table.</strong> There are no backups.</li>
+    </ul>
+    <p>For this project that's an acceptable trade on a laptop, for one specific reason. The worker can rebuild everything. When it finds an empty database, it loads the whole season from the feed. Losing the dev database costs you one job run.</p>
+    <p>Production data doesn't have that property, which is why the EKS environments use RDS, with managed backups, and why the chart you write in Module 3 has a switch between an internal and an external database.</p>
+
+    <h3>Starting over, when you need to</h3>
+    <p>Deleting the StatefulSet leaves the claim behind on purpose. A full reset of the database takes two steps, and the second one destroys the data.</p>
+
+    <aside class="callout callout--danger">
+      <span class="callout__label">✕ This deletes data</span>
+      <p><code>kubectl delete -f 10-postgres.yaml</code> removes the Service and StatefulSet and keeps the volume. <code>kubectl -n scores delete pvc data-postgres-0</code> then removes the claim, and with it the volume and everything in it. Don't run either now. The next lesson needs the database.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. What does a StatefulSet give a Pod that a Deployment doesn't?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>A fixed IP address that survives restarts.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>A stable name with an ordinal, and its own volume claim that a replacement Pod mounts again.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Automatic replication of data between replicas.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Name and storage are stable. The IP isn't, and replication is the application's job." data-wrong="Not quite. Look at the before and after lists under Prove the data survives."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. You apply a StatefulSet and its claim shows <code>Pending</code> with the event <code>WaitForFirstConsumer</code>. What's going on?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The StorageClass is missing, and the claim will never bind.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The cluster is out of disk space.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Nothing is wrong. The StorageClass creates the volume once a Pod that uses the claim is scheduled.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The binding mode delays the volume until there's a Pod to put it next to." data-wrong="Not quite. Reread the four StorageClass columns."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. A teammate deletes the <code>postgres</code> Secret and recreates it with a new random password. Postgres restarts cleanly, but the api can't log in. Why?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The image only applies the password when it initializes an empty data directory. The volume still holds the old one.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Secrets can't be recreated with the same name.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>The headless Service cached the old password.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The volume outlived the Secret, and the password is part of the data on it." data-wrong="Not quite. Look at the Make it once warning under the Secret."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"When would you use a StatefulSet, and would you run your production database on one?" Answer in under a minute, without notes. Give the two things a StatefulSet adds, then say what you'd want before trusting it with real data. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>A StatefulSet gives each Pod a fixed name and its own volume claim. A replacement Pod gets both back. Its IP still changes.</li>
+      <li>A headless Service, <code>clusterIP: None</code>, makes DNS answer with Pod addresses and gives each Pod its own name.</li>
+      <li><code>volumeClaimTemplates</code> makes a claim per Pod. A claim binds to a volume, and a StorageClass makes volumes on demand.</li>
+      <li>The manifest names no StorageClass, so the same file works wherever a default exists.</li>
+      <li>Secrets created by hand stay out of Git. They aren't encrypted by default.</li>
+      <li>A database in the cluster is fine for development. On AWS this course uses RDS.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m2-l2" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (12)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a>. The Kubernetes Authors, kubernetes.io. Sticky identity, ordinals, the headless Service requirement, and volumes kept on scale-down.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Headless Services.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS for Services and Pods</a>. The Kubernetes Authors, kubernetes.io. The DNS name a Pod gets from its hostname and subdomain.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">Persistent Volumes</a>. The Kubernetes Authors, kubernetes.io. Claims, volumes, access modes, and reclaim policy.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/storage/storage-classes/">Storage Classes</a>. The Kubernetes Authors, kubernetes.io. Default class, provisioners, and volume binding mode.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/storage/dynamic-provisioning/">Dynamic Volume Provisioning</a>. The Kubernetes Authors, kubernetes.io. Volumes created on demand.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a>. The Kubernetes Authors, kubernetes.io. Stored unencrypted by default.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">Configure a Security Context for a Pod or Container</a>. The Kubernetes Authors, kubernetes.io. What <code>fsGroup</code> does to a volume.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/">Configure Liveness, Readiness and Startup Probes</a>. The Kubernetes Authors, kubernetes.io. Exec probes.</li>
+        <li><a href="https://www.postgresql.org/docs/18/creating-cluster.html">Creating a Database Cluster</a>. The PostgreSQL Global Development Group, postgresql.org. Setup refuses a non-empty directory, and the advice to use a directory inside a mount point.</li>
+        <li><a href="https://github.com/docker-library/docs/blob/master/postgres/README.md">postgres image documentation</a>. Docker Official Images, github.com/docker-library. The setup variables only apply to an empty data directory.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html">Use Amazon EBS volumes with Amazon ECS</a>. Amazon Web Services, ECS Developer Guide. One volume attached per task.</li>
+      </ul>
+      <p>Also linked: <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_secret_generic/">kubectl create secret generic</a>, <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">Recommended Labels</a> (kubernetes.io), <a href="https://www.postgresql.org/docs/18/app-pg-isready.html">pg_isready</a> (postgresql.org), and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/efs-volumes.html">Use Amazon EFS volumes with Amazon ECS</a> (docs.aws.amazon.com). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-01-score-tracker-images.html">← Meet the score tracker and build its images</a>
+      <a class="btn" href="lesson-03-api-gateway-route.html">The api behind a Gateway route →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var RS = "postgres-6b8d9c7f5d";
+  var ALPHABET = "bcdfghjklmnpqrstvwxz2456789";
+  var MAX = 3;
+  var mode, replicas, pods, keptClaims;
+
+  var el = function (id) { return document.getElementById(id); };
+  var podsEl = el("ss-pods"), rowsEl = el("ss-rows"), msgEl = el("ss-msg");
+
+  function suffix() {
+    var s = "";
+    for (var i = 0; i < 5; i++) s += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+    return s;
+  }
+
+  function makePod(i) {
+    if (mode === "sts") return { name: "postgres-" + i, short: "ordinal " + i, claim: "data-postgres-" + i };
+    var s = suffix();
+    return { name: RS + "-" + s, short: s, claim: "data" };
+  }
+
+  function row(a, b) {
+    var tr = document.createElement("tr");
+    [a, b].forEach(function (text) {
+      var td = document.createElement("td");
+      td.textContent = text;
+      tr.appendChild(td);
+    });
+    rowsEl.appendChild(tr);
+  }
+
+  function render(focusIndex) {
+    el("ss-replicas").textContent = replicas;
+    podsEl.textContent = "";
+    rowsEl.textContent = "";
+    pods.forEach(function (pod, i) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "pod";
+      b.setAttribute("aria-label", "Delete Pod " + pod.name);
+      var st = document.createElement("span");
+      st.className = "pod__status";
+      st.textContent = "✓ Running";
+      var nm = document.createElement("span");
+      nm.className = "pod__name";
+      nm.textContent = pod.short;
+      b.appendChild(st);
+      b.appendChild(nm);
+      b.addEventListener("click", function () { remove(i); });
+      podsEl.appendChild(b);
+      row(pod.name, pod.claim + (mode === "deploy" && pods.length > 1 ? " (shared)" : ""));
+    });
+    if (mode === "sts") {
+      for (var i = pods.length; i < keptClaims; i++) row("no Pod", "data-postgres-" + i + " (kept, not mounted)");
+    }
+    if (typeof focusIndex === "number") {
+      var btns = podsEl.querySelectorAll(".pod");
+      var keep = btns[Math.min(focusIndex, btns.length - 1)];
+      if (keep) keep.focus();
+    }
+  }
+
+  function remove(i) {
+    var old = pods[i];
+    pods[i] = makePod(i);
+    if (mode === "sts") {
+      msgEl.textContent = "Deleted " + old.name + ". The StatefulSet controller created " + pods[i].name +
+        " again, with the same name, and it mounted " + pods[i].claim + " again. The data is where it was.";
+    } else {
+      msgEl.textContent = "Deleted " + old.name + ". The ReplicaSet created " + pods[i].name +
+        ", a different Pod with a new name. It mounts the one claim the Deployment's template names.";
+    }
+    render(i);
+  }
+
+  function scale(to) {
+    if (to < 1 || to > MAX || to === replicas) return;
+    var up = to > replicas;
+    replicas = to;
+    if (up) {
+      pods.push(makePod(pods.length));
+      var added = pods[pods.length - 1];
+      if (mode === "sts") {
+        var isNew = pods.length > keptClaims;
+        keptClaims = Math.max(keptClaims, pods.length);
+        msgEl.textContent = "Created " + added.name + ", the next ordinal. " +
+          (isNew ? "The controller made a new claim for it, " + added.claim + ", from the template. It starts empty."
+                 : "Its claim, " + added.claim + ", was still there from before, so it gets its old data back.");
+      } else {
+        msgEl.textContent = "Created " + added.name + ". The template names one claim, so every Pod mounts it. " +
+          "On one node that's allowed, and now " + pods.length + " database processes share a data directory.";
+      }
+    } else {
+      var gone = pods.pop();
+      msgEl.textContent = mode === "sts"
+        ? "Removed " + gone.name + ", the highest ordinal first. Its claim, " + gone.claim + ", is kept."
+        : "Removed " + gone.name + ". Any Pod will do, because they're interchangeable.";
+    }
+    render();
+  }
+
+  function reset(next) {
+    mode = next || mode;
+    replicas = 1;
+    pods = [];
+    pods.push(makePod(0));
+    keptClaims = 1;
+    el("ss-mode").querySelectorAll("button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-value") === mode ? "true" : "false");
+    });
+    msgEl.textContent = mode === "sts"
+      ? "One Pod, postgres-0, with its own claim. Select the Pod to delete it."
+      : "One Pod with a random name, mounting a claim named data. Select the Pod to delete it.";
+    render();
+  }
+
+  el("ss-mode").addEventListener("click", function (e) {
+    var btn = e.target.closest("button");
+    if (btn) reset(btn.getAttribute("data-value"));
+  });
+  el("ss-less").addEventListener("click", function () { scale(replicas - 1); });
+  el("ss-more").addEventListener("click", function () { scale(replicas + 1); });
+  el("ss-reset").addEventListener("click", function () { reset(); });
+
+  mode = "sts";
+  reset();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

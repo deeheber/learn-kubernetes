@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acceptance checklist and interview drill · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 6 · Capstone: promotion</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 4</span>
+</nav>
+
+<p class="notice"><strong>What's been run:</strong> <code>make down ENV=staging</code> and <code>make destroy-bootstrap</code> were run on 2026-12-24, and their timings are quoted below. In a second test run the same day, staging and prod were both created and both torn down with these commands. The AWS CLI commands in the leftover check were not run as written. The course's own sweep made the same checks through the AWS API, so this page says what to expect in words.</p>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 6 · Lesson 4</span>
+      <span class="tag">45 min, plus your demonstrations</span>
+      <span class="tag tag--paid">Paid · ends with everything torn down</span>
+    </div>
+    <h1>Acceptance checklist and interview drill</h1>
+    <p>This is the last lesson. There's nothing new to learn in it. You'll prove the course objective to yourself one item at a time, take everything in AWS down for good, and leave with a repo another team could start from.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ This lesson costs money until its teardown step</span>
+      <p>If staging and prod are both still up, you're paying <strong>about $0.60 an hour and $14 a day</strong>, at us-west-2 list prices on 2026-12-24 with one <code>c6a.large</code> node in each. One environment alone is about $0.30 an hour and $7 a day.</p>
+      <p>Most of this lesson needs no cluster in AWS. If you won't reach the AWS items on the checklist today, jump to <a href="#teardown">the final teardown</a> first and do the rest on kind for free.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>You've built the score tracker on raw manifests, packaged it as a chart, put it on EKS with Terraform, made it team-ready, promoted it to prod, and rolled back a bad release. Everything from here is you showing that you can do it again without the lessons open.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Demonstrate each part of the course objective, not only recall it.</li>
+      <li>Hand the repo to a team and say exactly what they must change.</li>
+      <li>Answer interview questions about every piece, against a clock.</li>
+      <li>Tear down both environments and the bootstrap, and show that nothing is left.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#objective">The objective, in three parts</a></li>
+        <li><a href="#acceptance">Acceptance checklist</a></li>
+        <li><a href="#template">Hand it over as a template</a></li>
+        <li><a href="#drill">The interview drill</a></li>
+        <li><a href="#extend">Optional: a second league</a></li>
+        <li><a href="#teardown">The final teardown</a></li>
+        <li><a href="#cost">Keep it running, or keep it on kind</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+        <li><a href="#course-recap">The whole course, in one page</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="objective">The objective, in three parts</h2>
+    <p>You set this at the start.</p>
+    <p class="objective">I can take a multi-service app from my laptop to EKS using Helm and Terraform, hand the repo to a team as a starting template, and answer interview questions about every piece of it.</p>
+    <p>It has three claims in it: you can build it, you can hand it over, and you can explain it. The checklist below has a section for each. Every item is something you do while someone could be watching. "I remember reading about it" doesn't tick a box.</p>
+
+    <h2 id="acceptance">Acceptance checklist</h2>
+    <p>Your ticks are saved in this browser. Take as many sittings as you need. The AWS items are marked, so you can batch them into one paid session.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="acc-title">
+      <p class="tool-frame__title">
+        <span id="acc-title">Acceptance checklist</span>
+        <span class="tag" id="acc-count">0 of 14</span>
+      </p>
+      <div class="progress-bar" role="progressbar" aria-label="Acceptance progress" aria-valuemin="0" aria-valuemax="14" aria-valuenow="0" id="acc-bar"><div class="progress-bar__fill"></div></div>
+
+      <h3>From my laptop to EKS, with Helm and Terraform</h3>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="a-kind" data-acc="kind"><label for="a-kind"><strong>Rebuild from nothing.</strong> Delete the kind cluster, create it again, install the chart, and get a request through the Gateway. No lesson open.</label></li>
+        <li><input type="checkbox" id="a-fields" data-acc="fields"><label for="a-fields"><strong>Explain every field</strong> of the api Deployment and Service out loud, including what breaks if each one is wrong.</label></li>
+        <li><input type="checkbox" id="a-helm" data-acc="helm"><label for="a-helm"><strong>Run the Helm lifecycle on kind:</strong> install with <code>--wait</code>, change a value with a values file, upgrade, read the history, roll back.</label></li>
+        <li><input type="checkbox" id="a-up" data-acc="up"><label for="a-up"><strong>AWS.</strong> From a clean checkout: <code>make up</code>, <code>make images</code>, <code>make deploy</code> on staging, and a 200 through the load balancer.</label></li>
+        <li><input type="checkbox" id="a-iam" data-acc="iam"><label for="a-iam"><strong>AWS.</strong> Show the worker publishing to its topic with its own role, and the api being refused the same call.</label></li>
+        <li><input type="checkbox" id="a-promote" data-acc="promote"><label for="a-promote"><strong>AWS.</strong> Promote to prod and prove it: the same digests reported by both clusters, and a promotion record committed.</label></li>
+        <li><input type="checkbox" id="a-rollback" data-acc="rollback"><label for="a-rollback"><strong>Break a release and roll it back.</strong> Cause it, read the symptom, find the cause, and return to the last good revision. On staging, or on kind for free.</label></li>
+        <li><input type="checkbox" id="a-down" data-acc="down"><label for="a-down"><strong>AWS.</strong> <code>make down</code> for every environment, <code>make destroy-bootstrap</code>, and an empty result from the leftover check.</label></li>
+      </ul>
+
+      <h3>Hand the repo to a team as a starting template</h3>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="a-readme" data-acc="readme"><label for="a-readme"><strong>The README test.</strong> Someone else, or you in a fresh clone, gets the app running on kind using only the README. Write down every place they got stuck, and fix the README.</label></li>
+        <li><input type="checkbox" id="a-change" data-acc="change"><label for="a-change"><strong>Name what a team must change</strong> before it's theirs, and point at the file for each: data source, names, region and sizes, the page.</label></li>
+        <li><input type="checkbox" id="a-ci" data-acc="ci"><label for="a-ci"><strong>CI is green</strong> on the repo: tests, chart lint and render, Terraform validate, and the kind smoke test.</label></li>
+      </ul>
+
+      <h3>Answer interview questions about every piece</h3>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="a-drill" data-acc="drill"><label for="a-drill"><strong>The drill.</strong> Every question in the interview drill attempted, with nothing left rated "missed".</label></li>
+        <li><input type="checkbox" id="a-draw" data-acc="draw"><label for="a-draw"><strong>Draw it.</strong> On paper, in two minutes: a request from a browser to the database on EKS, and separately how the worker's alert reaches an inbox.</label></li>
+        <li><input type="checkbox" id="a-why" data-acc="why"><label for="a-why"><strong>The comparison.</strong> A 90-second answer to "you know ECS, so why Kubernetes here, and what would this have looked like in ECS?"</label></li>
+      </ul>
+
+      <p class="tool-frame__status" id="acc-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>A few notes on doing these honestly.</p>
+    <ul>
+      <li><strong>Close the lessons.</strong> Your own repo, <code>--help</code>, and the official docs are fair. That's how the job works. The lesson pages aren't.</li>
+      <li><strong>Getting stuck is data.</strong> If an item takes three tries, don't tick it. Go back to the lesson, then do it again from cold another day.</li>
+      <li><strong>For "explain every field"</strong>, open the <a href="../tools/manifest-explorer.html">manifest explorer</a> afterwards and check yourself against it line by line.</li>
+    </ul>
+
+    <hr class="divider">
+
+    <h2 id="template">Hand it over as a template</h2>
+    <p>The <code>project/</code> folder is laid out so it can be lifted into its own repository. A team that picks it up needs to know what's theirs to change and what to leave alone. This is the list, with where each thing lives.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>Change</th><th>Where</th><th>Why</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="Change"><strong>The feed</strong></td>
+            <td data-label="Where"><code>league.feed.*</code> in the chart's values, the <code>feed</code> Secret, and the fetcher in <code>services/worker/src/leagues/</code></td>
+            <td data-label="Why">The default feed is undocumented and has no published terms. A team needs a source it has the right to use. This one comes first.</td>
+          </tr>
+          <tr>
+            <td data-label="Change"><strong>The league</strong></td>
+            <td data-label="Where"><code>league.name</code> and <code>league.followedTeams</code> in values</td>
+            <td data-label="Why">They pick the fetcher and the teams that trigger alerts.</td>
+          </tr>
+          <tr>
+            <td data-label="Change"><strong>Names</strong></td>
+            <td data-label="Where"><code>name</code> in <code>Chart.yaml</code>; <code>app_namespace</code> and <code>release_name</code> in <code>infra/modules/cluster/variables.tf</code>; the <code>scores-</code> prefix in the module's locals; repository names in <code>infra/bootstrap</code></td>
+            <td data-label="Why">The Pod Identity associations expect ServiceAccounts named after the release, so the release name and the Terraform variable must change together.</td>
+          </tr>
+          <tr>
+            <td data-label="Change"><strong>Region and sizes</strong></td>
+            <td data-label="Where"><code>REGION</code> in the Makefile, the <code>region</code> variables, <code>db_instance_class</code></td>
+            <td data-label="Why">All are variables already. Nothing in a template needs editing.</td>
+          </tr>
+          <tr>
+            <td data-label="Change"><strong>The page</strong></td>
+            <td data-label="Where"><code>api.pageTitle</code> in values, and <code>services/api/src/page.ts</code></td>
+            <td data-label="Why">It says "PWHL score tracker" until someone changes it.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>And what stays: one chart, one Terraform module, a folder per environment, one Makefile, values that differ and templates that don't. That structure is the thing you're handing over. The hockey scores are an example running through it.</p>
+    <p>On GitHub you can mark a repository as a <a href="https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-template-repository">template repository</a>, so a team can generate a new repo from it with the same files and folders. Before you do, read your own README as a stranger would. The README test on the checklist is how you find out what it's missing.</p>
+
+    <h2 id="drill">The interview drill</h2>
+    <p>The last tool in the course is a timed drill: 52 interview-style questions across all seven modules, each with a model answer, the points a good answer hits, and a link to the docs it rests on.</p>
+
+    <div class="btn-row">
+      <a class="btn btn--primary" href="../tools/interview-drill.html">Open the interview drill</a>
+    </div>
+
+    <p>How to use it well:</p>
+    <ol>
+      <li><strong>First pass, all modules, 60 seconds.</strong> Pick a random question, answer out loud, reveal, and rate yourself against the bullets. Don't study first. You're finding out where you stand.</li>
+      <li><strong>Second pass, shaky ones only.</strong> Turn on "Review my shaky ones". For each, read the linked doc page before you try again.</li>
+      <li><strong>Third pass, by module.</strong> Filter to the module with the most misses and go through all of it.</li>
+      <li><strong>Then with a person.</strong> Have your tutor or a friend ask five at random and follow up with "why?" The follow-up is where interviews are decided.</li>
+    </ol>
+    <p>The model answers are one good answer each, written to be spoken. Yours should use your own words and your own project. "In this project I did X because Y" is a stronger answer than a definition.</p>
+
+    <h2 id="extend">Optional: a second league</h2>
+    <p>If you want one more proof that the design holds, add a minor league baseball team. Nothing in the database schema, the api, or the chart templates is tied to hockey, so it's three small pieces:</p>
+    <ol>
+      <li>A new fetcher module in <code>services/worker/src/leagues/</code> that implements <code>LeagueFetcher</code> from <code>types.ts</code>, registered in <code>leagues/index.ts</code>, with fixtures and a parser test.</li>
+      <li>A values file with that league's name, followed team, and feed settings, which the chart turns into its own ConfigMap.</li>
+      <li>A second Helm release from the same chart with those values, the way you ran two releases side by side in Module 3.</li>
+    </ol>
+    <p>MLB's stats API at <a href="https://statsapi.mlb.com/api/v1/sports"><code>statsapi.mlb.com</code></a> covers the minor leagues. That endpoint lists Triple-A as sport 11. Every response carries a notice pointing to <a href="http://gdx.mlb.com/components/copyright.txt">MLB's terms of use</a>, so read those before you build on it. This is an extension for your own learning, and it isn't covered by a lesson or a tested solution.</p>
+
+    <hr class="divider">
+
+    <h2 id="teardown">The final teardown</h2>
+    <p>Everything in AWS goes now, in the reverse of the order it was built: prod, then staging, then the bootstrap that both depended on.</p>
+
+    <h3>Before you start</h3>
+    <ul>
+      <li>Module 5's AWS pieces need no separate step. The GitHub deploy role and its access entry are part of each environment, so <code>make down</code> removes them. The OIDC provider is part of bootstrap if you created it there, so <code>make destroy-bootstrap</code> removes it.</li>
+      <li>If you want to keep the images, pull them now. The bootstrap teardown deletes the repositories and every image in them.</li>
+      <li>Commit your work. Your Terraform state is about to be deleted on purpose, and Git is the only thing that keeps.</li>
+    </ul>
+
+    <h3>Both environments</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/ · destroys both environments</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make down ENV=prod
+make down ENV=staging</code></pre>
+      <p class="code-block__note">In the course's test run, each environment took a little over 4 minutes and destroyed 65 resources: 4 minutes 15 seconds for staging and 4 minutes 18 seconds for prod, run side by side.</p>
+    </figure>
+
+    <p>Read the <code>down</code> target while it runs. It uninstalls the release, deletes every Gateway, removes the cluster setup, and only then runs <a href="https://developer.hashicorp.com/terraform/cli/commands/destroy"><code>terraform destroy</code></a>. The order matters. The load balancer was created by the Gateway's controller and isn't in Terraform's state, so it has to be gone before Terraform removes the network under it.</p>
+    <p>Each run should end with Terraform's "Destroy complete" line. If one fails partway, read the error and run the same command again. Don't move on to the bootstrap until both have finished.</p>
+
+    <h3>The bootstrap</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/ · removes state, images, and the budget</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make destroy-bootstrap</code></pre>
+      <p class="code-block__note">This took 9 seconds in the course's run.</p>
+    </figure>
+
+    <p>This target does something you guarded against in Module 4. The state bucket has <code>force_destroy</code> off by default, so a stray destroy can't delete your state history. The target first applies with <code>allow_state_bucket_destroy=true</code>, then destroys. It removes the bucket and every version in it, both image repositories, and the budget alert.</p>
+    <p>That's why the environments go first. Once the bucket is gone, Terraform has no record of anything it built.</p>
+
+    <h3>The leftover check</h3>
+    <p>Now verify. Don't trust three green commands with your bill. Terraform's default tags put <code>Project = learn-kubernetes</code> on every resource it made that can carry a tag, so ask AWS for everything with that tag.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">aws resourcegroupstaggingapi get-resources --region us-west-2 \
+  --tag-filters Key=Project,Values=learn-kubernetes \
+  --query 'ResourceTagMappingList[].ResourceARN'</code></pre>
+      <p class="code-block__note">Not run for this page, so no output is shown.</p>
+    </figure>
+
+    <p>Expect an empty list. If it names something, look that resource up directly before you worry. The API's own reference says it returns <a href="https://docs.aws.amazon.com/resourcegroupstagging/latest/APIReference/API_GetResources.html">tagged or previously tagged resources</a>, so a thing that's already deleted can still appear.</p>
+    <p>The tag query can't see what Terraform didn't create. Nodes and load balancers were made by EKS Auto Mode. So check the things that bill by the hour, one by one. Each of these should print an empty list.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">R=us-west-2
+aws eks list-clusters --region $R --query 'clusters'
+aws elbv2 describe-load-balancers --region $R --query 'LoadBalancers[].LoadBalancerName'
+aws ec2 describe-nat-gateways --region $R --filter Name=state,Values=available \
+  --query 'NatGateways[].NatGatewayId'
+aws rds describe-db-instances --region $R --query 'DBInstances[].DBInstanceIdentifier'
+aws ecr describe-repositories --region $R --query 'repositories[].repositoryName'
+aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn'</code></pre>
+      <p class="code-block__note">Not run for this page. If your account has other work in us-west-2, those resources will be listed too. Look for names starting with <code>scores-</code> or <code>score-</code>, and for a provider ending in <code>token.actions.githubusercontent.com</code>. If your account had that provider before this course and you skipped creating one in Module 5, it's still listed and it should be. Other repositories depend on it, so leave it alone. Nodes aren't in this list on purpose. As Module 4's last lesson explained, Auto Mode's instances aren't yours to list, and they go when the cluster goes.</p>
+    </figure>
+
+    <p>Go through this list as well. It's the part people skip.</p>
+    <ul>
+      <li><strong>The SNS subscription.</strong> Terraform removed the topic and its subscription together, so the alert emails stop.</li>
+      <li><strong>Log groups.</strong> Run <code>aws logs describe-log-groups --region us-west-2 --log-group-name-prefix /aws/eks/scores-</code>. The module sets a 7-day retention, and Terraform deletes the group. If one reappears, delete it by hand.</li>
+      <li><strong>Two free leftovers from EKS.</strong> In the course's test run, two things outlived the clusters: an IAM service-linked role named <code>AWSServiceRoleForAmazonEKS</code>, and an EventBridge rule named <code>EKSComputeManagedRule</code> that EKS manages. Neither costs anything, and EKS makes them again for the next cluster. Remove them only if you want the account exactly as it was, and only when no EKS cluster is left in it.</li>
+      <li><strong>Local files.</strong> <code>make down</code> removes each environment's kubeconfig and values file from <code>.generated/</code>. Delete the three <code>terraform.tfvars</code> files, in <code>infra/bootstrap/</code>, <code>infra/envs/staging/</code>, and <code>infra/envs/prod/</code>. They hold your email address.</li>
+      <li><strong>GitHub.</strong> Remove the <code>prod</code> and <code>staging</code> environments and the environment secrets that held role ARNs and Terraform outputs, if you set them up.</li>
+      <li><strong>Tomorrow.</strong> Open the Billing console and confirm the day's cost for these services has stopped. That's the only check that can't be wrong.</li>
+    </ul>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ Done means</span>
+      <p>Three targets finished, the tag query is empty, the six hourly checks are empty, and tomorrow's bill agrees. Then tick the teardown item on the checklist.</p>
+    </aside>
+
+    <h2 id="cost">Keep it running, or keep it on kind</h2>
+    <p>You might be tempted to leave an environment up as a portfolio piece. Here's what that choice costs.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>Option</th><th>Cost</th><th>What you get</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="Option"><strong>One environment, left running</strong></td>
+            <td data-label="Cost">About $215 a month at list prices, with one node. Two environments is about twice that.</td>
+            <td data-label="What you get">A live URL. Also a cluster to keep upgraded, and a bill that grows if anything scales.</td>
+          </tr>
+          <tr>
+            <td data-label="Option"><strong>On kind</strong></td>
+            <td data-label="Cost">Free.</td>
+            <td data-label="What you get">The same chart, the same app, every Kubernetes concept in the course. No IAM, no real load balancer, no RDS.</td>
+          </tr>
+          <tr>
+            <td data-label="Option"><strong>On demand</strong></td>
+            <td data-label="Cost">About $0.30 an hour while it's up.</td>
+            <td data-label="What you get">A real EKS environment, about fifteen minutes after you ask for it, gone when you're done.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The third row is the one this course was built to give you. The repo is the portfolio piece. A recruiter can read it, and an interviewer can watch you run <code>make up</code>. Being able to say "it costs about 30 cents an hour, so I create it when I need it and destroy it after" is a better answer than a URL.</p>
+    <p>If you do keep AWS around, run <code>make bootstrap</code> again first, so the state bucket and the budget alert exist before anything that bills.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three last ones.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. Why does the final teardown run <code>make down</code> for both environments before <code>make destroy-bootstrap</code>?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>The bootstrap takes longest, so it goes last.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>The bootstrap holds the state bucket. Destroy it first and Terraform loses its record of the environments.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>AWS refuses to delete an S3 bucket while an EKS cluster exists.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. State goes last, because state is how everything else gets deleted." data-wrong="Not quite. The bootstrap took 9 seconds. Think about what's stored in that bucket."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. The tag query comes back empty. Why run the other checks?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The tag query only works in us-east-1.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Tags are removed from resources after 24 hours.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>It only finds resources carrying the project tag. Nodes and load balancers were created by EKS Auto Mode, not by Terraform.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Verify by the tag, then by the things that bill hourly, then by the bill." data-wrong="Not quite. Think about which resources Terraform's default tags reach."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. A team adopts the repo. What do they change first, and why?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The data feed, because the default one is undocumented with no published terms.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>The chart templates, so each environment has its own copy.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>The Kubernetes version, to the newest available.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Rights to the data come before anything technical." data-wrong="Not quite. Per-environment templates are the thing this module told you never to do. Look at the first row of the table."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Walk me through this project." Two minutes, no notes. What it does, how a request flows, how it gets from your laptop to prod, what you'd change before real users. This is the answer to practise most, because it's the one you'll be asked first. If you're working with your tutor, give it there and ask for the three hardest follow-ups.</p>
+    </aside>
+
+    <h2 id="course-recap">The whole course, in one page</h2>
+    <ul>
+      <li><strong>Orientation.</strong> You mapped what you knew from ECS onto Kubernetes and got a request answered by a local cluster.</li>
+      <li><strong>Building blocks.</strong> Everything is an object with a spec and a status, and a controller that closes the gap. Pods are disposable. Services find them by label. Probes and requests decide who gets traffic and where things run.</li>
+      <li><strong>Raw manifests.</strong> You ran a real app: an api behind a Gateway, Postgres in a StatefulSet, and two CronJobs. You found out that jobs overlap, and made them safe.</li>
+      <li><strong>Helm.</strong> One chart, values per environment, releases with a history. Templates stay the same and values differ.</li>
+      <li><strong>EKS with Terraform.</strong> One module, state in S3, a cluster on Auto Mode, a managed database, and Pods that get AWS access through their own roles with no stored keys.</li>
+      <li><strong>Team-ready.</strong> RBAC for people, a pipeline with no long-lived credentials, GitOps as an alternative, autoscaling, and upgrades rehearsed in staging.</li>
+      <li><strong>Promotion.</strong> Build once. Promote the same digests and the same chart. Catch failures in staging, roll back to the last good revision, and tear everything down when you're done.</li>
+    </ul>
+
+    <p class="pull-quote">Declare what you want. Keep templates the same and let values differ. Prove what's running. Know what it costs, and how to make it stop.</p>
+
+    <p>That's the course. The objective at the top of this page is either ticked or it has a short list under it, and you know exactly what's on the list.</p>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m6-l4" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/interview-drill.html">Open the interview drill</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (4)</summary>
+      <ul>
+        <li><a href="https://developer.hashicorp.com/terraform/cli/commands/destroy">terraform destroy command</a>. HashiCorp, Terraform documentation.</li>
+        <li><a href="https://docs.aws.amazon.com/resourcegroupstagging/latest/APIReference/API_GetResources.html">GetResources</a>. Amazon Web Services, Resource Groups Tagging API Reference. What the tag query returns, including previously tagged resources.</li>
+        <li><a href="https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-template-repository">Creating a template repository</a>. GitHub, GitHub Docs.</li>
+        <li><a href="https://statsapi.mlb.com/api/v1/sports">MLB Stats API, sports endpoint</a>. MLB Advanced Media. Lists the leagues it covers. Use is subject to <a href="http://gdx.mlb.com/components/copyright.txt">MLB's posted terms</a>.</li>
+      </ul>
+      <p>Teardown timings are from the course's own run on 2026-12-24. Cost figures are the course's estimate from us-west-2 list prices on that date with one node per environment. The list of what a team must change follows <code>project/README.md</code>. Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-03-pipeline-promotion-rollback.html">← Promote through the pipeline, and roll back a bad release</a>
+      <a class="btn" href="../index.html">Back to the dashboard →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var KEY = "acceptance";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll("[data-acc]"));
+  var countEl = document.getElementById("acc-count");
+  var barEl = document.getElementById("acc-bar");
+  var msgEl = document.getElementById("acc-msg");
+
+  function paint() {
+    var n = boxes.filter(function (b) { return b.checked; }).length;
+    countEl.textContent = n + " of " + boxes.length;
+    barEl.setAttribute("aria-valuenow", n);
+    barEl.querySelector(".progress-bar__fill").style.width = (100 * n / boxes.length) + "%";
+    if (n === boxes.length) msgEl.textContent = "✓ All fourteen demonstrated. The objective is met.";
+    else if (n === 0) msgEl.textContent = "";
+    else msgEl.textContent = (boxes.length - n) + " to go.";
+  }
+
+  var saved = window.LK8S.read(KEY, []);
+  boxes.forEach(function (b) {
+    b.checked = saved.indexOf(b.getAttribute("data-acc")) !== -1;
+    b.addEventListener("change", function () {
+      var ok = window.LK8S.write(KEY, boxes.filter(function (x) { return x.checked; }).map(function (x) { return x.getAttribute("data-acc"); }));
+      paint();
+      if (!ok) msgEl.textContent = "Couldn't save in this browser. The ticks will last until you close the tab.";
+    });
+  });
+  paint();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

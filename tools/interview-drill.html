@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interview drill · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the drill</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Tools</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Interview drill</span>
+</nav>
+
+<main id="main" class="page">
+  <div class="tag-row"><span class="tag">Tool</span><span class="tag tag--free">Free · runs in your browser</span></div>
+  <h1>Interview drill</h1>
+  <p>Fifty-two questions an interviewer could ask about this project, across all seven modules. Pick one, answer out loud against the clock, then compare with a model answer and rate yourself honestly. Your ratings are saved in this browser only.</p>
+
+  <section class="tool-frame" aria-labelledby="setup-title">
+    <p class="tool-frame__title"><span id="setup-title">Set up</span><span class="tag" id="pool-count"></span></p>
+
+    <p id="filter-label"><strong>Module</strong></p>
+    <div class="btn-row" id="filters" role="group" aria-labelledby="filter-label"></div>
+
+    <p id="secs-label"><strong>Time per answer</strong></p>
+    <div class="btn-row" role="group" aria-labelledby="secs-label">
+      <button class="btn" type="button" id="secs-60" aria-pressed="true">60 seconds</button>
+      <button class="btn" type="button" id="secs-90" aria-pressed="false">90 seconds</button>
+    </div>
+
+    <p><label class="switch"><input type="checkbox" id="review"> Review my shaky ones</label></p>
+
+    <div class="readout" aria-label="Your ratings so far">
+      <span><strong id="n-got">0</strong>got it</span>
+      <span><strong id="n-shaky">0</strong>shaky</span>
+      <span><strong id="n-missed">0</strong>missed</span>
+      <span><strong id="n-new">0</strong>not tried</span>
+    </div>
+  </section>
+
+  <section class="tool-frame" aria-labelledby="q-title">
+    <p class="tool-frame__title"><span id="q-title">Question</span><span class="tag" id="q-tag">None picked yet</span></p>
+
+    <p class="objective" id="q-text" aria-live="polite">Select "Pick a random question" to start. The timer starts as soon as the question appears.</p>
+
+    <div class="readout">
+      <span><strong id="t-left">60</strong>seconds left</span>
+    </div>
+    <div class="progress-bar" id="t-bar" aria-hidden="true"><div class="progress-bar__fill"></div></div>
+    <p class="tool-frame__status" id="t-msg" role="status" aria-live="polite"></p>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" id="pick">Pick a random question</button>
+      <button class="btn" type="button" id="reveal" disabled aria-disabled="true">Reveal the answer</button>
+    </div>
+
+    <div id="answer" hidden>
+      <h3 id="a-head" tabindex="-1">Model answer</h3>
+      <p id="a-text"></p>
+      <h3>What a good answer includes</h3>
+      <ul id="a-points"></ul>
+      <p>Check it against the docs: <a id="a-link" href="../index.html"></a></p>
+
+      <p id="rate-label"><strong>How did you do?</strong></p>
+      <div class="btn-row" role="group" aria-labelledby="rate-label">
+        <button class="btn" type="button" data-rate="got" aria-pressed="false">Got it</button>
+        <button class="btn" type="button" data-rate="shaky" aria-pressed="false">Shaky</button>
+        <button class="btn" type="button" data-rate="missed" aria-pressed="false">Missed</button>
+      </div>
+    </div>
+    <p class="verdict" id="rate-msg" role="status" aria-live="polite"></p>
+  </section>
+
+  <h2>How to use it</h2>
+  <ul>
+    <li><strong>Say it out loud.</strong> Thinking the answer isn't the same skill. Stand up if it helps.</li>
+    <li><strong>Stop at the bell.</strong> Sixty seconds is about what an interviewer wants before a follow-up. Use ninety for "walk me through" questions.</li>
+    <li><strong>Rate against the bullets, not the wording.</strong> "Got it" means you hit every bullet. "Shaky" means you were right and missed something, or took too long. "Missed" means wrong or blank.</li>
+    <li><strong>Come back for the shaky ones.</strong> Turn on "Review my shaky ones" and the drill only draws from questions you rated shaky or missed.</li>
+  </ul>
+  <p>The model answers are written to be spoken. They're one good answer, not the only one. Where an answer says "in this project", swap in what you built.</p>
+
+  <div class="btn-row">
+    <button class="btn btn--danger" type="button" id="wipe">Clear all my ratings</button>
+  </div>
+
+  <details class="lesson__sources">
+    <summary>Sources for this tool (47)</summary>
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">Amazon ECS services</a>. ECS Developer Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html">Understanding the Kubernetes version lifecycle on Amazon EKS</a>. EKS User Guide.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/components/">Kubernetes Components</a>. kubernetes.io.</li>
+      <li><a href="https://kind.sigs.k8s.io/">kind</a>. kind.sigs.k8s.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/architecture/controller/">Controllers</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pods</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, Readiness, and Startup Probes</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/">Pod Lifecycle</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/">Debug Pods</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">Persistent Volumes</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>. kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">Gateway API with EKS Auto Mode</a>. EKS User Guide.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. kubernetes.io.</li>
+      <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. helm.sh.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/values_files/">Values Files</a>. helm.sh.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. helm.sh.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_rollback/">helm rollback</a>. helm.sh.</li>
+      <li><a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Chart Development Tips and Tricks</a>. helm.sh.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/">Declarative Management of Kubernetes Objects Using Kustomize</a>. kubernetes.io.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend Type: s3</a>. Terraform documentation.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/modules">Modules</a>. Terraform documentation.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands/plan">terraform plan command</a>. Terraform documentation.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/service-accounts.html">Kubernetes service accounts</a>. EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">Understand how EKS Pod Identity works</a>. EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html">Password management with Amazon RDS and AWS Secrets Manager</a>. RDS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a>. EKS User Guide.</li>
+      <li><a href="https://aws.amazon.com/eks/pricing/">Amazon EKS pricing</a>. aws.amazon.com.</li>
+      <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>. kubernetes.io.</li>
+      <li><a href="https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws">Configuring OpenID Connect in Amazon Web Services</a>. GitHub Docs.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/">Argo CD overview</a>. argo-cd.readthedocs.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a>. kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">Update existing cluster to new Kubernetes version</a>. EKS User Guide.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/disruptions/">Disruptions</a>. kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. ECR User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/best-practices/tenant-isolation.html">Tenant isolation</a>. EKS Best Practices Guide.</li>
+      <li><a href="https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments">Deployments and environments</a>. GitHub Docs.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">How the Amazon ECS deployment circuit breaker detects failures</a>. ECS Developer Guide.</li>
+      <li><a href="https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-template-repository">Creating a template repository</a>. GitHub Docs.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands/destroy">terraform destroy command</a>. Terraform documentation.</li>
+    </ul>
+    <p>Links checked 2026-12-24. Each question links to the page its answer rests on. Cost figures are the course's own estimate from us-west-2 list prices on 2026-12-24 with one node. The ECS comparisons are the course's own mapping.</p>
+  </details>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var MODULES = ["Orientation", "Building blocks", "Raw manifests", "Helm", "EKS with Terraform", "Team-ready", "Promotion"];
+
+  var K8S = "https://kubernetes.io/docs/";
+  var EKS = "https://docs.aws.amazon.com/eks/latest/userguide/";
+  var ECS = "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/";
+  var HELM = "https://helm.sh/docs/";
+  var TF = "https://developer.hashicorp.com/terraform/";
+  var GH = "https://docs.github.com/en/";
+
+  /* Each question: id, module number, topic, question, model answer, what a good answer includes, doc URL, doc title.
+     Ids are stable. Ratings are stored by id, so never reuse one for a different question. */
+  var BANK = [
+    ["ecs-map", 0, "ECS to Kubernetes",
+      "You've run ECS for years. Map its main pieces onto Kubernetes for me.",
+      "A task definition is closest to a Pod template, and a running task is a Pod. An ECS service is closest to a Deployment: both keep a set number of copies running and replace them when you ship a new version. A target group is roughly a Service, and listener rules are roughly a Gateway and its routes. The real difference is that Kubernetes puts all of it behind one API of objects that controllers reconcile, and you can add your own kinds.",
+      ["Task definition to Pod template, task to Pod, service to Deployment", "Says where the match is loose", "Names the single API and reconciliation as the real difference"],
+      ECS + "ecs_services.html", "Amazon ECS services (ECS Developer Guide)"],
+
+    ["ecs-choose", 0, "ECS or Kubernetes",
+      "When would you pick ECS over Kubernetes?",
+      "I'd pick ECS when the team is all on AWS and wants the least to operate, because there's no cluster version for us to upgrade. I'd pick Kubernetes when we need its wider ecosystem, like Helm charts and operators, or one deployment model across more than one cloud. The cost of Kubernetes is ongoing work. On EKS a version gets 14 months of standard support, so upgrades are a standing job.",
+      ["A real case for each side", "Names upgrades as an ongoing Kubernetes cost", "Doesn't claim one is always better"],
+      EKS + "kubernetes-versions.html", "Understanding the Kubernetes version lifecycle on Amazon EKS (EKS User Guide)"],
+
+    ["control-plane", 0, "Architecture",
+      "What runs in the control plane, and what runs on a node?",
+      "The control plane has the API server, etcd for storage, the scheduler, and the controller manager. Everything else talks to the API server and nothing talks to etcd directly. Each node runs a kubelet, which starts and watches the containers for Pods assigned to that node, and a container runtime. On EKS, AWS runs the control plane and I never see those machines.",
+      ["API server, etcd, scheduler, controller manager", "kubelet and container runtime on each node", "Who runs the control plane on EKS"],
+      K8S + "concepts/overview/components/", "Kubernetes Components (kubernetes.io)"],
+
+    ["kind", 0, "Local clusters",
+      "What is kind, and what can't it tell you?",
+      "kind runs a Kubernetes cluster on my laptop where each node is a Docker container. It's free, quick to create, and easy to throw away. It serves the same API, so my manifests and charts behave the same way there. What it can't show me is anything cloud-shaped: IAM, real load balancers, managed databases, or how nodes scale.",
+      ["Nodes are containers", "Same API, so manifests carry over", "Names what only a cloud cluster can test"],
+      "https://kind.sigs.k8s.io/", "kind (kind.sigs.k8s.io)"],
+
+    ["apply", 1, "Reconciliation",
+      "What happens when you run kubectl apply on a Deployment?",
+      "kubectl sends the object to the API server, which validates it and stores it. That's all apply does: it records what I want. The Deployment controller sees the new spec and creates a ReplicaSet, the ReplicaSet controller creates Pods, the scheduler assigns each Pod to a node, and the kubelet there starts the containers. Each of those is a loop comparing desired state with what exists.",
+      ["apply stores desired state and starts nothing itself", "The chain: Deployment, ReplicaSet, Pod, scheduler, kubelet", "The word reconcile, or a description of the loop"],
+      K8S + "concepts/architecture/controller/", "Controllers (kubernetes.io)"],
+
+    ["bare-pod", 1, "Pods and Deployments",
+      "Why do you almost never create a Pod directly?",
+      "A bare Pod isn't replaced if it dies or its node goes away. A Deployment gives me a ReplicaSet that keeps the count I asked for, and it manages rolling out a new version. Pods are meant to be disposable: a replacement is a new Pod with a new name and address. So I describe the Pod in a template and let a controller own the copies.",
+      ["Nothing replaces a bare Pod", "The Deployment adds replica count and rollouts", "Pods are disposable, not repaired"],
+      K8S + "concepts/workloads/pods/", "Pods (kubernetes.io)"],
+
+    ["service", 1, "Services",
+      "What does a Service do, and how does it know which Pods to send traffic to?",
+      "A Service gives a changing set of Pods one stable name and virtual address. It finds Pods by label selector, not by a list. Kubernetes keeps the matching Pod addresses in EndpointSlices, and only ready Pods get traffic. If the selector has a typo, the Service still applies cleanly and routes to nothing, so I check its endpoints first when something can't connect.",
+      ["Stable name and address in front of changing Pods", "Label selector, and readiness matters", "How to check: look at the endpoints"],
+      K8S + "concepts/services-networking/service/", "Service (kubernetes.io)"],
+
+    ["config-secret", 1, "Config",
+      "ConfigMap or Secret: what's the difference, and is a Secret encrypted?",
+      "Both hold keys and values that Pods read as environment variables or files, and a Secret is the one meant for sensitive data. Base64 isn't encryption. By default Kubernetes stores Secrets unencrypted in etcd, so I rely on encryption at rest and on RBAC to protect them. In this project the database password never becomes a Kubernetes Secret: Pods fetch it from Secrets Manager with their own IAM role.",
+      ["Same shape, different intent", "Base64 is encoding, and Secrets are unencrypted in etcd by default", "What protects them: encryption at rest and RBAC"],
+      K8S + "concepts/configuration/secret/", "Secrets (kubernetes.io)"],
+
+    ["probes", 1, "Probes",
+      "Explain liveness, readiness, and startup probes.",
+      "Readiness decides whether a Pod gets traffic: while it fails, the Pod is taken out of the Service's endpoints. Liveness decides whether to restart the container. A startup probe holds the other two back until a slow app has started. In this project readiness checks that the database answers and liveness only checks that the process responds, so a database outage stops traffic without restarting every Pod.",
+      ["Readiness gates traffic, liveness restarts", "What startup is for", "Why the two checks should differ"],
+      K8S + "concepts/workloads/pods/probes/", "Liveness, Readiness, and Startup Probes (kubernetes.io)"],
+
+    ["resources", 1, "Requests and limits",
+      "What's the difference between requests and limits, and what happens when a container goes over?",
+      "Requests are what the scheduler uses to place the Pod: it needs a node with that much free. Limits are the ceiling at runtime. Over its CPU limit a container is throttled. Over its memory limit it can be killed. So I always set a memory limit, and I'm careful with CPU limits because throttling shows up as latency.",
+      ["Requests are for scheduling, limits are enforced at runtime", "CPU is throttled, memory gets the container killed", "A view on which limits to set"],
+      K8S + "concepts/configuration/manage-resources-containers/", "Resource Management for Pods and Containers (kubernetes.io)"],
+
+    ["crashloop", 1, "Debugging",
+      "A Pod is in CrashLoopBackOff. Walk me through what you do.",
+      "The container starts, exits, and the kubelet restarts it with a growing delay. First I run kubectl describe pod and read the events and the last state, including the exit code. Then kubectl logs for the Pod. If the container is running again by then, I add --previous to get the logs of the one that crashed. The usual causes are a missing setting, a bad command, or a dependency it can't reach at startup.",
+      ["What the status means: restart with backoff", "describe, then logs, then logs --previous", "Two or three likely causes"],
+      K8S + "concepts/workloads/pods/pod-lifecycle/", "Pod Lifecycle (kubernetes.io)"],
+
+    ["pending", 1, "Debugging",
+      "A Pod has been Pending for five minutes. What are the likely causes?",
+      "Pending means the cluster accepted the Pod and its containers aren't running yet, most often because it hasn't been scheduled. I run kubectl describe pod and read the events, which usually say why. Common causes are requests bigger than any node has free, or a PersistentVolumeClaim that isn't bound. On EKS Auto Mode a short Pending is normal, because a node is being started for the Pod.",
+      ["Pending usually means not scheduled", "Read the events from describe", "Resources, volumes, and the Auto Mode case"],
+      K8S + "tasks/debug/debug-application/debug-pods/", "Debug Pods (kubernetes.io)"],
+
+    ["namespaces", 1, "Namespaces",
+      "What does a namespace isolate, and what doesn't it?",
+      "A namespace scopes names, and it's the unit that RBAC roles and resource quotas attach to. So two teams can each have a Deployment called api. It doesn't isolate everything. Nodes, StorageClasses, and PersistentVolumes are cluster-wide, and every namespace shares one control plane and one Kubernetes version.",
+      ["Scopes names, RBAC, and quotas", "Cluster-scoped objects are shared", "One control plane for all namespaces"],
+      K8S + "concepts/overview/working-with-objects/namespaces/", "Namespaces (kubernetes.io)"],
+
+    ["statefulset", 2, "StatefulSets",
+      "Why is Postgres a StatefulSet and not a Deployment?",
+      "A StatefulSet gives each Pod a sticky identity: a fixed name ending in a number, and its own PersistentVolumeClaim made from a template. When the Pod is replaced, the new one gets the same name and the same volume. A Deployment's Pods are interchangeable, which is wrong for a database. Deleting or scaling down a StatefulSet doesn't delete its volumes, so the data stays until I remove the claim myself.",
+      ["Sticky name and its own volume per Pod", "Why interchangeable Pods are wrong for a database", "Volumes outlive the StatefulSet"],
+      K8S + "concepts/workloads/controllers/statefulset/", "StatefulSets (kubernetes.io)"],
+
+    ["storage", 2, "Storage",
+      "Explain PersistentVolume, PersistentVolumeClaim, and StorageClass.",
+      "A PersistentVolumeClaim is a request for storage: a size and an access mode. A PersistentVolume is the actual piece of storage that satisfies it. A StorageClass describes how to create volumes on demand, so when I make a claim a volume is provisioned for it. The Pod only names the claim, which keeps the manifest the same on kind and on EKS.",
+      ["Claim is the request, volume is the storage", "StorageClass enables dynamic provisioning", "The Pod refers to the claim only"],
+      K8S + "concepts/storage/persistent-volumes/", "Persistent Volumes (kubernetes.io)"],
+
+    ["gateway-ingress", 2, "Gateway API",
+      "Gateway API or Ingress: which would you use, and why?",
+      "Gateway API for anything new. The Kubernetes project recommends it over Ingress, and the Ingress API is frozen: still supported, with no further changes coming. Gateway API splits the job by role. A GatewayClass says which controller implements it, a Gateway is the load balancer and its listeners, and an HTTPRoute holds one app's routing rules. That lets a platform team own the Gateway while app teams own their routes.",
+      ["Ingress is frozen, not removed", "GatewayClass, Gateway, HTTPRoute and who owns each", "The role split as the reason"],
+      K8S + "concepts/services-networking/ingress/", "Ingress (kubernetes.io)"],
+
+    ["request-path", 2, "Networking",
+      "Trace a request from the internet to a Pod on your EKS cluster.",
+      "The request reaches an Application Load Balancer that EKS Auto Mode created for my Gateway. The Gateway's listener accepts it, and an HTTPRoute attached to that Gateway matches the path and names a Service as the backend. The Service selects ready Pods by label, and the request lands on port 8080 in one of the api Pods. If a link is broken I check in that same order: Gateway status, route status, Service endpoints, Pod readiness.",
+      ["Load balancer, Gateway, HTTPRoute, Service, Pod", "Readiness decides which Pods are used", "A debugging order"],
+      EKS + "auto-configure-gateway-api.html", "Gateway API with EKS Auto Mode (EKS User Guide)"],
+
+    ["cronjob", 2, "CronJobs",
+      "How does a CronJob work, and what happens if a run is slow or missed?",
+      "A CronJob creates a Job on a schedule, and the Job runs a Pod to completion, retrying up to its backoff limit. concurrencyPolicy decides what happens if the last run is still going: with Forbid, the new run is skipped. startingDeadlineSeconds says how late a missed run may still start. I also set history limits so finished Jobs don't pile up.",
+      ["CronJob makes Jobs, Jobs make Pods", "concurrencyPolicy and what Forbid does", "startingDeadlineSeconds for missed runs"],
+      K8S + "concepts/workloads/controllers/cron-jobs/", "CronJob (kubernetes.io)"],
+
+    ["idempotent", 2, "CronJobs",
+      "Your scheduled job might run twice, or two runs might overlap. How do you make that safe?",
+      "I assume it will happen. The Kubernetes docs say a CronJob can sometimes create two Jobs or none, and that Jobs should be idempotent. So writes are upserts, and anything with a side effect is claimed first. In this project the worker marks a game as notified with a conditional update before it sends the alert, so only one run can win.",
+      ["Kubernetes doesn't promise exactly one run", "Idempotent writes", "Claim before a side effect, with the project's example"],
+      K8S + "concepts/workloads/controllers/cron-jobs/", "CronJob (kubernetes.io)"],
+
+    ["rollout", 2, "Rollouts",
+      "How does a rolling update work, and how do you undo one with kubectl?",
+      "Changing the Pod template makes the Deployment create a new ReplicaSet and scale it up while it scales the old one down. maxSurge and maxUnavailable set the pace, and both default to 25 percent. To go back I run kubectl rollout undo, which scales the previous ReplicaSet up again. When Helm owns the release I use helm rollback instead, so the release history stays true.",
+      ["A new ReplicaSet per template change", "maxSurge and maxUnavailable", "rollout undo, and why Helm changes the answer"],
+      K8S + "concepts/workloads/controllers/deployment/", "Deployments (kubernetes.io)"],
+
+    ["image-pull", 2, "Debugging",
+      "A Pod shows ImagePullBackOff. What do you check?",
+      "The kubelet can't pull the image and is backing off between tries. kubectl describe pod shows the exact error in the events. I check the image name and its tag or digest for typos, whether that image exists in the registry, and whether the node is allowed to pull it. On kind the usual cause is that I never loaded the local image into the cluster.",
+      ["What the status means", "Events from describe give the real error", "Name, existence, permission, and the kind case"],
+      K8S + "concepts/containers/images/", "Images (kubernetes.io)"],
+
+    ["helm-why", 3, "Helm",
+      "What does Helm give you that kubectl apply doesn't?",
+      "Two things. Templating: one chart with values, so the same templates serve kind, staging, and prod. And release management: Helm records each install or upgrade as a numbered revision, so I can read the history and roll back as a unit. The cost is another layer to debug, so I render with helm template when the output surprises me.",
+      ["Templating with values", "Releases and revisions", "A cost, and how to see through it"],
+      HELM + "intro/using_helm/", "Using Helm (helm.sh)"],
+
+    ["helm-values", 3, "Helm",
+      "How do you handle per-environment configuration with Helm?",
+      "Defaults live in the chart's values.yaml and suit the simplest environment. Each environment has its own small values file passed with -f, and --set overrides both. I keep differences in values and never fork a template for one environment. Secrets stay out of values files: the chart takes the name of a Secret that already exists.",
+      ["values.yaml, then -f files, then --set", "Differences in values, never in templates", "Where secrets go"],
+      HELM + "chart_template_guide/values_files/", "Values Files (helm.sh)"],
+
+    ["helm-failed", 3, "Helm",
+      "A helm upgrade with --wait fails. What state is the cluster in, and what do you do?",
+      "Helm applied the new manifests, waited for them to become ready, and gave up at the timeout. The release is marked failed, and the changed objects are still applied. If readiness never passed, the old Pods are still serving, because the rolling update won't remove them first. I read helm history, look at the stuck Pod to find the cause, then roll back to the last revision that worked.",
+      ["Failed isn't undone: the changes are still applied", "Why old Pods keep serving", "history, diagnose, roll back"],
+      HELM + "helm/helm_upgrade/", "helm upgrade (helm.sh)"],
+
+    ["helm-rollback", 3, "Helm",
+      "How does helm rollback work, and what's the trap?",
+      "It takes the manifests from an earlier revision and applies them as a new revision, so history isn't rewritten. The trap is the target. Rolling back to a revision marked failed applies the failure again. So I read helm history first, pick the newest revision that's deployed or superseded, and name it in the command.",
+      ["A rollback adds a revision", "Never roll back to a failed revision", "Read history and name the target"],
+      HELM + "helm/helm_rollback/", "helm rollback (helm.sh)"],
+
+    ["checksum", 3, "Helm",
+      "You change a ConfigMap and the Pods keep the old values. Why, and how do you fix it properly?",
+      "Environment variables are read when a container starts, so running Pods don't see the change. A Deployment only rolls when its Pod template changes, and editing a ConfigMap doesn't change the template. The chart fix is an annotation on the Pod template that holds a checksum of the ConfigMap. When the config changes, the checksum changes, and that rolls the Deployment.",
+      ["Env vars are read at start", "Only a template change triggers a rollout", "The checksum annotation"],
+      HELM + "howto/charts_tips_and_tricks/", "Chart Development Tips and Tricks (helm.sh)"],
+
+    ["kustomize", 3, "Kustomize",
+      "Kustomize or Helm: what's the difference?",
+      "Kustomize patches plain YAML: a base plus an overlay per environment, with no template language, and it's built into kubectl as apply -k. Helm templates YAML from values and also tracks releases and revisions. Kustomize is easier to read when the differences are small. Helm fits better when I need packaging, many parameters, or rollback as a unit.",
+      ["Patching against templating", "kubectl apply -k", "When each one fits"],
+      K8S + "tasks/manage-kubernetes-objects/kustomization/", "Declarative Management of Kubernetes Objects Using Kustomize (kubernetes.io)"],
+
+    ["tf-state", 4, "Terraform",
+      "What is Terraform state, and why keep it remote?",
+      "State is Terraform's record of which real resources belong to which blocks in my configuration. Without it, Terraform can't tell what it created or what to change. I keep it in S3 so it isn't tied to one laptop, with versioning on the bucket for recovery. Locking stops two applies from running at once, and the S3 backend does that itself with use_lockfile.",
+      ["State maps configuration to real resources", "Remote so a team can share it, versioned for recovery", "Locking, and how the S3 backend does it"],
+      TF + "language/backend/s3", "Backend Type: s3 (Terraform documentation)"],
+
+    ["tf-envs", 4, "Terraform",
+      "How do you structure Terraform for staging and prod?",
+      "One module holds everything an environment needs. Each environment is its own small root folder that calls that module with a few inputs and has its own state key. So staging and prod are built from the same code, and a plan in one can't touch the other. In this project the two folders differ by four lines.",
+      ["One shared module", "A root and a state per environment", "Why separate state matters"],
+      TF + "language/modules", "Modules (Terraform documentation)"],
+
+    ["tf-plan", 4, "Terraform",
+      "What does terraform plan do, and what is drift?",
+      "Plan reads the current state of the real resources, compares it with my configuration, and shows what it would change without changing anything. Drift is when the real resources no longer match what the configuration says, usually because someone changed them by hand. Plan is how I find it. Then I either bring the change into code or let apply put it back.",
+      ["Plan compares and changes nothing", "A clear definition of drift", "The two ways to resolve it"],
+      TF + "cli/commands/plan", "terraform plan command (Terraform documentation)"],
+
+    ["auto-mode", 4, "EKS",
+      "What is EKS Auto Mode, and what do you give up by using it?",
+      "With Auto Mode, AWS runs the parts of the data plane I'd otherwise manage. It starts and removes nodes as Pods need them, and it handles load balancing and storage. Nodes use locked-down images and are replaced at least every 21 days. I give up node-level control, and I pay an Auto Mode charge on top of the EC2 price. For a small team that's a fair trade for not running node upgrades.",
+      ["AWS manages nodes, load balancing, and storage", "The 21-day node lifetime", "What you give up: control and an extra charge"],
+      EKS + "automode.html", "Automate cluster infrastructure with EKS Auto Mode (EKS User Guide)"],
+
+    ["pod-identity", 4, "IAM",
+      "Pod Identity or IRSA: what's the difference?",
+      "Both give a Pod an IAM role through its ServiceAccount, with no stored keys. IRSA uses an OIDC provider for each cluster, and a role's trust policy has to name that cluster's provider. Pod Identity doesn't use OIDC providers. The role trusts the pods.eks.amazonaws.com service principal once, and an association in EKS links the role to a namespace and ServiceAccount. AWS recommends Pod Identity where you can use it.",
+      ["Both map a ServiceAccount to a role", "IRSA needs an OIDC provider and a per-cluster trust policy", "Pod Identity uses one service principal and an association"],
+      EKS + "service-accounts.html", "Kubernetes service accounts (EKS User Guide)"],
+
+    ["pod-creds", 4, "IAM",
+      "How does a Pod in your cluster get AWS credentials without any keys?",
+      "Terraform creates an IAM role and a Pod Identity association that ties it to one ServiceAccount in one namespace. When a Pod using that ServiceAccount starts, EKS adds environment variables that point the AWS SDK at an agent on the node. The agent gets temporary credentials for that role and hands them to the SDK. So the api can read the database secret, and only the worker can publish to the topic.",
+      ["Role plus association to a ServiceAccount", "Injected variables and the node agent", "Least privilege per workload"],
+      EKS + "pod-id-how-it-works.html", "Understand how EKS Pod Identity works (EKS User Guide)"],
+
+    ["db-password", 4, "RDS and secrets",
+      "How does the app get its database password?",
+      "RDS manages the master password itself and keeps it in Secrets Manager, so it's never typed into Terraform. The Pod gets the secret's ARN as an environment variable, reads the secret at startup with its Pod Identity role, and connects over TLS. The trade-off is that the password is read once. After a rotation the Pods need a restart to pick up the new one.",
+      ["RDS-managed password in Secrets Manager", "The Pod reads it with its own role", "An honest limit: read at startup"],
+      "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html", "Password management with Amazon RDS and AWS Secrets Manager (RDS User Guide)"],
+
+    ["eks-access", 4, "EKS",
+      "Who can use kubectl against your EKS cluster, and how is that controlled?",
+      "There are two layers. First IAM: an EKS access entry maps an IAM role or user to the cluster. Then Kubernetes RBAC decides what that identity may do. In this project whoever runs terraform apply becomes a cluster admin through an access entry, and Module 5 adds narrower roles for a team.",
+      ["Access entries map IAM identities to the cluster", "RBAC decides permissions inside it", "Who has admin here, and why that should narrow"],
+      EKS + "access-entries.html", "Grant IAM users access to Kubernetes with EKS access entries (EKS User Guide)"],
+
+    ["gateway-alb", 4, "EKS",
+      "How does a Gateway become a load balancer on EKS, and why does teardown order matter?",
+      "The GatewayClass names the EKS Auto Mode controller. When I create a Gateway, that controller provisions an Application Load Balancer for it. Terraform didn't create that load balancer, so it isn't in Terraform's state. On teardown I delete the Gateway first and let the controller remove the load balancer, and only then destroy the network under it.",
+      ["The controller creates the load balancer, not Terraform", "It isn't in Terraform state", "Gateway first, network last"],
+      EKS + "auto-configure-gateway-api.html", "Gateway API with EKS Auto Mode (EKS User Guide)"],
+
+    ["cost", 4, "Cost",
+      "What does one of these environments cost, and what would you do about it?",
+      "About 30 cents an hour, which is roughly 7 dollars a day, or around 215 dollars a month at list prices with a single small node. The cluster, the NAT gateway, the database, and the load balancer cost money whether or not anyone uses them, and nodes grow with load. The cheapest fix is not running it: one command tears an environment down and one brings it back. For learning and most development, kind is free.",
+      ["A number, with its assumptions", "Which parts bill while idle", "Tear down when idle, and kind for free"],
+      "https://aws.amazon.com/eks/pricing/", "Amazon EKS pricing (aws.amazon.com)"],
+
+    ["rbac", 5, "RBAC",
+      "Explain Role, ClusterRole, RoleBinding, and ClusterRoleBinding.",
+      "A Role is a set of permissions inside one namespace. A ClusterRole is the same idea without a namespace, for cluster-wide resources or for reuse. A binding grants one of those to users, groups, or ServiceAccounts. A RoleBinding grants within its own namespace, and it can point at a ClusterRole to reuse a definition. Permissions only add up: there are no deny rules.",
+      ["Role is namespaced, ClusterRole isn't", "Bindings attach roles to subjects", "A RoleBinding can reuse a ClusterRole, and there are no deny rules"],
+      K8S + "reference/access-authn-authz/rbac/", "Using RBAC Authorization (kubernetes.io)"],
+
+    ["actions-oidc", 5, "CI/CD",
+      "How does GitHub Actions deploy to AWS without storing access keys?",
+      "GitHub issues a short-lived OIDC token to each job. In AWS I register GitHub as an identity provider and write a role whose trust policy accepts tokens only from my repository, and narrower still, from one branch or environment. The job exchanges its token for temporary credentials for that role. Nothing long-lived is stored in GitHub, so there's nothing to leak or rotate.",
+      ["A token per job", "The role's trust policy checks repository and branch or environment", "Temporary credentials, nothing stored"],
+      GH + "actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws", "Configuring OpenID Connect in Amazon Web Services (GitHub Docs)"],
+
+    ["gitops", 5, "GitOps",
+      "What is GitOps with Argo CD, and how does it differ from a pipeline that runs helm upgrade?",
+      "With Argo CD, a controller in the cluster watches a Git repository and syncs the cluster to match it. A pipeline pushes changes in from outside, so CI needs credentials for the cluster. Argo CD pulls, so those credentials stay inside the cluster and Git is the record of what's deployed. The cost is one more component to run and upgrade in every cluster.",
+      ["Pull from Git against push from CI", "Where the credentials live", "A cost of running it"],
+      "https://argo-cd.readthedocs.io/en/stable/", "Argo CD overview (argo-cd.readthedocs.io)"],
+
+    ["hpa", 5, "Autoscaling",
+      "How does the HorizontalPodAutoscaler decide how many replicas to run?",
+      "It compares a measured metric with a target and scales by the ratio: current replicas times current value over target value, rounded up. For CPU utilization, the percentage is measured against the Pods' CPU requests, so without requests it can't act. It also needs a metrics source such as metrics-server. I let the autoscaler own the replica count and leave replicas out of the Deployment so the two don't fight.",
+      ["The ratio formula", "Utilization is relative to requests", "Needs a metrics source, and who owns replicas"],
+      K8S + "concepts/workloads/autoscaling/horizontal-pod-autoscale/", "Horizontal Pod Autoscaling (kubernetes.io)"],
+
+    ["upgrade", 5, "Upgrades",
+      "How do you upgrade an EKS cluster safely?",
+      "One minor version at a time, and staging first. Before I start I check whether my manifests use any API the new version removes. The control plane goes first, then the nodes, and with Auto Mode AWS replaces the nodes while respecting PodDisruptionBudgets. I let staging run on the new version before I touch prod, because EKS only allows a roll back within 7 days of the upgrade.",
+      ["One minor version at a time", "Staging first, and check for removed APIs", "Control plane, then nodes, and the short roll back window"],
+      EKS + "update-cluster.html", "Update existing cluster to new Kubernetes version (EKS User Guide)"],
+
+    ["pdb", 5, "Upgrades",
+      "What is a PodDisruptionBudget for?",
+      "It limits how many Pods of an app can be down at once during voluntary disruptions, like a node being drained for an upgrade. I say something like \"at least one api Pod must stay available\", and the drain waits instead of evicting the last one. It doesn't protect against involuntary failures such as a node crashing. A budget that can never be met blocks node replacement, so I keep it looser than the replica count.",
+      ["Voluntary disruptions only", "An example budget", "A budget that's too strict blocks drains"],
+      K8S + "concepts/workloads/pods/disruptions/", "Disruptions (kubernetes.io)"],
+
+    ["promote", 6, "Promotion",
+      "What does it mean to promote a release?",
+      "It means deploying to the next environment the exact artifacts that passed in the one before: the same image digests and the same chart. Only the values change, like the database address. I don't rebuild for prod, because a rebuild is a new artifact that nobody tested. Afterwards I check that prod reports the same digests as staging, and I record what went out.",
+      ["Same digests, same chart, different values", "No rebuild", "Verify and record"],
+      K8S + "concepts/containers/images/", "Images (kubernetes.io)"],
+
+    ["digest", 6, "Promotion",
+      "Your registry has immutable tags. Why still deploy by digest?",
+      "An immutable tag stops someone overwriting it, which helps. But it's a registry setting, and settings can be changed. A digest is a hash of the image's content, so it can't point at anything else. I can read the same digest from the build, the registry, and the running Pod, and if they agree I know what's running.",
+      ["Immutability is a setting", "A digest is the content's hash", "It can be checked from three places"],
+      "https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html", "Preventing image tags from being overwritten in Amazon ECR (ECR User Guide)"],
+
+    ["two-clusters", 6, "Environments",
+      "Why separate clusters for staging and prod, and not two namespaces?",
+      "Namespaces share one control plane, one Kubernetes version, and all the cluster-wide objects. So a bad CRD or a cluster upgrade hits both at once, and I'd have nowhere to rehearse an upgrade. Separate clusters also give each environment its own access and IAM roles. The cost is real: everything is paid for twice, and there are two clusters to run. For a small internal app, namespaces can be the right call.",
+      ["What namespaces share", "Blast radius, upgrade rehearsal, IAM boundary", "The cost, stated plainly"],
+      "https://docs.aws.amazon.com/eks/latest/best-practices/tenant-isolation.html", "Tenant isolation (EKS Best Practices Guide)"],
+
+    ["bad-release", 6, "Rollback",
+      "A bad release goes to staging and its Pods never become ready. What happens, and what do you do?",
+      "The rolling update starts one new Pod and waits for it to be ready before removing an old one, so the old Pods keep serving. helm upgrade --wait times out and marks the release failed, which also fails the pipeline before prod. I check the new Pod's events and logs to find the cause, then roll back to the last good revision. I don't leave it, because the failed release's config is still applied.",
+      ["Old Pods keep serving, and why", "The deploy fails and stops the pipeline", "Diagnose, roll back, and don't leave it failed"],
+      K8S + "concepts/workloads/controllers/deployment/", "Deployments (kubernetes.io)"],
+
+    ["no-readiness", 6, "Rollback",
+      "What would have happened to that release without a readiness probe?",
+      "Kubernetes would have treated the new Pods as ready once their containers were running, because a probe that isn't defined counts as success. The rollout would have replaced every old Pod, and Helm would have reported success. Users would have hit broken Pods, and the pipeline would have offered that release for promotion. The probe is what turns a bad release into a failed deploy and not an outage.",
+      ["No probe counts as success", "The rollout completes and reports healthy", "Why that defeats the pipeline's gate"],
+      K8S + "concepts/workloads/pods/probes/", "Liveness, Readiness, and Startup Probes (kubernetes.io)"],
+
+    ["approval", 6, "Promotion",
+      "How do you put a human approval in front of production in GitHub Actions?",
+      "The prod job names a GitHub environment that has required reviewers, and it pauses until one of them approves. The build runs once, earlier, and passes the image digests forward, so the prod job can only deploy what staging ran. The job's OIDC token includes the environment name. So the prod IAM role can trust only jobs that came through that gate.",
+      ["An environment with required reviewers", "Build once and pass digests forward", "The OIDC subject ties the role to the environment"],
+      GH + "actions/reference/workflows-and-actions/deployments-and-environments", "Deployments and environments (GitHub Docs)"],
+
+    ["circuit-breaker", 6, "ECS comparison",
+      "What's the ECS equivalent of a failed rollout and a rollback?",
+      "The deployment circuit breaker. It watches whether a rolling deployment's tasks reach a steady state, and if they don't it marks the deployment failed. With rollback turned on, ECS returns the service to the last completed deployment by itself. In Kubernetes the Deployment only reports that it's stuck, and the deploy tool, Helm here, does the rolling back.",
+      ["Names the circuit breaker", "Its rollback option", "Where the logic lives in each system"],
+      ECS + "deployment-circuit-breaker.html", "How the Amazon ECS deployment circuit breaker detects failures (ECS Developer Guide)"],
+
+    ["template", 6, "Handing over",
+      "You hand this repository to another team as a starting point. What do they change first?",
+      "The data source first, because the default feed has no published terms and they need one they have the right to use. Then the names: the chart, the namespace and release, and the resource prefix in the Terraform module. Then region and instance sizes, which are variables. The structure stays: one chart, one module, a folder per environment, and one Makefile.",
+      ["Data source and why", "Names, region, sizes", "What stays the same"],
+      GH + "repositories/creating-and-managing-repositories/creating-a-template-repository", "Creating a template repository (GitHub Docs)"],
+
+    ["teardown", 6, "Cost",
+      "How do you make sure nothing is left running when you're done?",
+      "I tear down in the reverse order of creation: the release and Gateway first so the load balancer goes, then terraform destroy for each environment, then the shared bootstrap last. Then I verify instead of assuming. Every Terraform resource carries a project tag, so I query for that tag, and I look for what bills by the hour: clusters, load balancers, NAT gateways, and databases. A budget alert is the backstop.",
+      ["Reverse order, and why the Gateway goes first", "Verify with tags and a short list of costly resources", "A budget alert as the backstop"],
+      TF + "cli/commands/destroy", "terraform destroy command (Terraform documentation)"]
+  ];
+
+  var KEY = "drill";
+  var el = function (id) { return document.getElementById(id); };
+  var saved = window.LK8S.read(KEY, {});
+  var ratings = saved.ratings || {};
+  var secs = saved.secs === 90 ? 90 : 60;
+  var filter = -1;            /* -1 means every module */
+  var current = null;
+  var seen = {};              /* ids shown this visit, so a pick prefers fresh ones */
+  var deadline = 0, ticker = null;
+
+  function persist() { return window.LK8S.write(KEY, { ratings: ratings, secs: secs }); }
+
+  function off(btn, isOff) {
+    btn.disabled = isOff;
+    btn.setAttribute("aria-disabled", isOff ? "true" : "false");
+  }
+
+  function pool() {
+    var review = el("review").checked;
+    return BANK.filter(function (q) {
+      if (filter !== -1 && q[1] !== filter) return false;
+      if (review && ratings[q[0]] !== "shaky" && ratings[q[0]] !== "missed") return false;
+      return true;
+    });
+  }
+
+  function paintCounts() {
+    var n = { got: 0, shaky: 0, missed: 0 };
+    BANK.forEach(function (q) { if (n[ratings[q[0]]] !== undefined) n[ratings[q[0]]]++; });
+    el("n-got").textContent = n.got;
+    el("n-shaky").textContent = n.shaky;
+    el("n-missed").textContent = n.missed;
+    el("n-new").textContent = BANK.length - n.got - n.shaky - n.missed;
+    var size = pool().length;
+    el("pool-count").textContent = size + (size === 1 ? " question" : " questions") + " in this set";
+  }
+
+  function paintTimer(left) {
+    el("t-left").textContent = left;
+    el("t-bar").querySelector(".progress-bar__fill").style.width = (100 * left / secs) + "%";
+  }
+
+  function stopTimer() {
+    if (ticker) { clearInterval(ticker); ticker = null; }
+  }
+
+  function startTimer() {
+    stopTimer();
+    deadline = Date.now() + secs * 1000;
+    paintTimer(secs);
+    el("t-msg").textContent = "";
+    ticker = setInterval(function () {
+      var left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      paintTimer(left);
+      if (left === 0) {
+        stopTimer();
+        el("t-msg").textContent = "Time. Finish your sentence, then reveal the answer.";
+      }
+    }, 250);
+  }
+
+  function setSecs(n) {
+    secs = n;
+    el("secs-60").setAttribute("aria-pressed", n === 60 ? "true" : "false");
+    el("secs-90").setAttribute("aria-pressed", n === 90 ? "true" : "false");
+    persist();
+    if (!ticker) paintTimer(secs);
+  }
+
+  function paintRating() {
+    var mine = current ? ratings[current[0]] : "";
+    Array.prototype.forEach.call(document.querySelectorAll("[data-rate]"), function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-rate") === mine ? "true" : "false");
+    });
+  }
+
+  function pick() {
+    var from = pool();
+    el("rate-msg").textContent = "";
+    el("rate-msg").removeAttribute("data-state");
+    el("answer").hidden = true;
+    if (!from.length) {
+      current = null;
+      stopTimer();
+      paintTimer(secs);
+      off(el("reveal"), true);
+      el("q-tag").textContent = "Nothing to draw from";
+      el("q-text").textContent = el("review").checked
+        ? "Nothing in this set is rated shaky or missed. Turn off the review switch, or choose another module."
+        : "There are no questions in this set.";
+      return;
+    }
+    var fresh = from.filter(function (q) { return !seen[q[0]]; });
+    if (!fresh.length) { seen = {}; fresh = from; }
+    if (fresh.length > 1 && current) fresh = fresh.filter(function (q) { return q !== current; });
+    current = fresh[Math.floor(Math.random() * fresh.length)];
+    seen[current[0]] = true;
+
+    el("q-tag").textContent = "Module " + current[1] + " · " + current[2];
+    el("q-text").textContent = current[3];
+    off(el("reveal"), false);
+    paintRating();
+    startTimer();
+  }
+
+  function reveal() {
+    if (!current) return;
+    stopTimer();
+    el("t-msg").textContent = "";
+    el("a-text").textContent = current[4];
+    var list = el("a-points");
+    list.textContent = "";
+    current[5].forEach(function (point) {
+      var li = document.createElement("li");
+      li.textContent = point;
+      list.appendChild(li);
+    });
+    el("a-link").href = current[6];
+    el("a-link").textContent = current[7];
+    el("answer").hidden = false;
+    off(el("reveal"), true);
+    el("a-head").focus();
+  }
+
+  function rate(value) {
+    if (!current) return;
+    ratings[current[0]] = value;
+    var ok = persist();
+    paintRating();
+    paintCounts();
+    var words = { got: "Got it", shaky: "Shaky", missed: "Missed" };
+    if (value === "got") el("rate-msg").setAttribute("data-state", "ok"); else el("rate-msg").removeAttribute("data-state");
+    el("rate-msg").textContent = (value === "got" ? "✓ " : "") + "Saved as: " + words[value] + "." +
+      (value === "got" ? "" : " It'll come up when you review your shaky ones.") +
+      (ok ? "" : " This browser wouldn't store it, so it lasts until you close the tab.");
+    el("pick").focus();
+  }
+
+  var filtersEl = el("filters");
+  function addFilter(label, value) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn";
+    b.textContent = label;
+    b.setAttribute("aria-pressed", value === filter ? "true" : "false");
+    b.addEventListener("click", function () {
+      filter = value;
+      Array.prototype.forEach.call(filtersEl.children, function (other) {
+        other.setAttribute("aria-pressed", other === b ? "true" : "false");
+      });
+      paintCounts();
+    });
+    filtersEl.appendChild(b);
+  }
+  addFilter("All modules", -1);
+  MODULES.forEach(function (name, i) { addFilter(i + " · " + name, i); });
+
+  el("secs-60").addEventListener("click", function () { setSecs(60); });
+  el("secs-90").addEventListener("click", function () { setSecs(90); });
+  el("review").addEventListener("change", paintCounts);
+  el("pick").addEventListener("click", pick);
+  el("reveal").addEventListener("click", reveal);
+  Array.prototype.forEach.call(document.querySelectorAll("[data-rate]"), function (b) {
+    b.addEventListener("click", function () { rate(b.getAttribute("data-rate")); });
+  });
+  el("wipe").addEventListener("click", function () {
+    if (!window.confirm("Clear every rating saved in this browser?")) return;
+    ratings = {};
+    persist();
+    paintRating();
+    paintCounts();
+    el("rate-msg").removeAttribute("data-state");
+    el("rate-msg").textContent = "All ratings cleared.";
+  });
+
+  setSecs(secs);
+  paintCounts();
+})();
+</script>
+</body>
+</html>

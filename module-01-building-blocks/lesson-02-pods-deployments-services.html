@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pods, Deployments, and Services · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 1 · Building blocks</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 2</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 1 · Lesson 2</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Pods, Deployments, and Services</h1>
+    <p>Three objects carry most of the load in a cluster. One runs your containers, one keeps the right number of them alive, and one gives them a name that doesn't change.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 1 showed the loop: you declare, controllers converge. You deleted the <code>hello</code> Deployment at the end, so the cluster is clean. This lesson uses the same kind cluster and a namespace of your own.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Read a Pod and say what each part of it is for.</li>
+      <li>Explain why you write Deployments and almost never bare Pods.</li>
+      <li>Say what <code>maxSurge</code> and <code>maxUnavailable</code> control in a rolling update.</li>
+      <li>Wire a Service to Pods with a selector, and find out why it has no endpoints.</li>
+      <li>Reach a Pod three ways: cluster DNS, <code>kubectl port-forward</code>, and <code>kubectl exec</code>.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#pod">What's in a Pod</a></li>
+        <li><a href="#bare">Why you rarely create bare Pods</a></li>
+        <li><a href="#deployment">A Deployment, and a rolling update at a glance</a></li>
+        <li><a href="#service">A Service: one name for many Pods</a></li>
+        <li><a href="#wiring">Try the wiring</a></li>
+        <li><a href="#dns">Cluster DNS names</a></li>
+        <li><a href="#broken">Break the selector</a></li>
+        <li><a href="#types">Service types</a></li>
+        <li><a href="#reach">Port-forward and exec</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="setup">A namespace of your own</h2>
+    <p>Everything in this module goes in one namespace, so cleaning up is one command. Lesson 3 explains what a namespace is. For now, create it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl create namespace m1-lab</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>namespace/m1-lab created</code></pre>
+    </figure>
+
+    <p>Every command from here on carries <code>-n m1-lab</code>. It's more typing, and it means you always know where a command lands. Make a scratch folder for this lesson's files too.</p>
+
+    <h2 id="pod">What's in a Pod</h2>
+    <p>A Pod is <a href="https://kubernetes.io/docs/concepts/workloads/pods/">the smallest deployable unit</a> in Kubernetes: one or more containers that share storage and a network. Save this as <code>pod.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · pod.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Pod
+metadata:
+  name: solo
+  labels:
+    app: solo
+spec:
+  containers:
+    - name: web
+      image: nginx:1.29
+      ports:
+        - name: http
+          containerPort: 80</code></pre>
+    </figure>
+
+    <p>Three parts, and every object you write has the same three. <code>metadata</code> names the object and labels it. <code>spec</code> is what you want: here, one container from one image, listening on port 80. The cluster adds the third part, <code>status</code>, once the Pod exists.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f pod.yaml
+kubectl -n m1-lab get pod solo -o wide</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f pod.yaml
+pod/solo created
+$ kubectl -n m1-lab get pod solo -o wide
+NAME   READY   STATUS    RESTARTS   AGE   IP            NODE                   NOMINATED NODE   READINESS GATES
+solo   1/1     Running   0          1s    10.244.0.82   scores-control-plane   &lt;none&gt;           &lt;none&gt;</code></pre>
+      <p class="code-block__note">Real output from a kind cluster running Kubernetes 1.37. Your IP address will differ.</p>
+    </figure>
+
+    <p>The Pod got its own IP address and landed on a node. Now read the long form.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab describe pod solo</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Name:             solo
+Namespace:        m1-lab
+Priority:         0
+Service Account:  default
+Node:             scores-control-plane/172.19.0.2
+Start Time:       Thu, 24 Dec 2026 12:55:10 -0800
+Labels:           app=solo
+Annotations:      &lt;none&gt;
+Status:           Running
+IP:               10.244.0.82
+... (output trimmed)
+Containers:
+  web:
+    Container ID:   containerd://78661687b56c8b9c56761685252ae5ba03fda447e0b490953bdbab62eba580b0
+    Image:          nginx:1.29
+    Image ID:       docker.io/library/nginx@sha256:1881968aff6f7cdcc4b888c00a11f4ce241ad7ec957e0cb4a9e19e93a3ff87ea
+    Port:           80/TCP (http)
+    Host Port:      0/TCP (http)
+    State:          Running
+      Started:      Thu, 24 Dec 2026 12:55:11 -0800
+    Ready:          True
+    Restart Count:  0
+... (output trimmed)
+Conditions:
+  Type                        Status
+  PodReadyToStartContainers   True 
+  Initialized                 True 
+  Ready                       True 
+  ContainersReady             True 
+  PodScheduled                True 
+... (output trimmed)
+Events:
+  Type    Reason     Age   From               Message
+  ----    ------     ----  ----               -------
+  Normal  Scheduled  1s    default-scheduler  Successfully assigned m1-lab/solo to scores-control-plane
+  Normal  Pulled     0s    kubelet            spec.containers{web}: Container image "nginx:1.29" already present on machine and can be accessed by the pod
+  Normal  Created    0s    kubelet            spec.containers{web}: Container created
+  Normal  Started    0s    kubelet            spec.containers{web}: Container started</code></pre>
+    </figure>
+
+    <p>Read it top to bottom and you can see the Pod's life so far:</p>
+    <ul>
+      <li><strong>Node and IP.</strong> The scheduler picked a node. <a href="https://kubernetes.io/docs/concepts/workloads/pods/#pod-networking">Each Pod gets its own IP address</a>, and every container in the Pod shares it.</li>
+      <li><strong>Containers.</strong> Image, port, current state, and a restart count. A Pod with two containers lists two blocks here.</li>
+      <li><strong>Conditions.</strong> A checklist the kubelet fills in. <code>Ready: True</code> is the one Services care about. You'll make it go <code>False</code> on purpose in Lesson 4.</li>
+      <li><strong>Events.</strong> What happened, in order. This is the first place to look when a Pod misbehaves.</li>
+    </ul>
+
+    <p>Containers in the same Pod share a network namespace, so they <a href="https://kubernetes.io/docs/concepts/workloads/pods/#pod-networking">reach each other on <code>localhost</code></a> and can't both bind the same port. That's why a sidecar belongs in the same Pod and a second service doesn't.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>A Pod is a running task. The Pod's <code>spec</code> plays the part of the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html">task definition</a>: which containers, which images, which ports.</p>
+      <p>The networking matches too. In <code>awsvpc</code> mode each task gets its own network interface, and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-networking-awsvpc.html">containers in the same task talk over <code>localhost</code></a>. It's the same idea with a different implementation.</p>
+    </aside>
+
+    <h2 id="bare">Why you rarely create bare Pods</h2>
+    <p>Delete the Pod and look again.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete pod solo
+kubectl -n m1-lab get pods</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab delete pod solo
+pod "solo" deleted from m1-lab namespace
+$ kubectl -n m1-lab get pods
+No resources found in m1-lab namespace.</code></pre>
+    </figure>
+
+    <p>It's gone and it stays gone. Nothing owned it, so no controller noticed. Compare that with Lesson 1, where a deleted Pod was replaced within seconds.</p>
+    <p>The docs say it directly: <a href="https://kubernetes.io/docs/concepts/workloads/pods/#working-with-pods">you'll rarely create individual Pods</a>, because Pods are designed to be disposable. If the node dies, a bare Pod dies with it. You write a workload object, and it creates Pods for you.</p>
+    <p>There's one fair use for a bare Pod: a throwaway you'll delete in five minutes. You'll make one of those later in this lesson.</p>
+
+    <hr class="divider">
+
+    <h2 id="deployment">A Deployment, and a rolling update at a glance</h2>
+    <p>Save this as <code>web.yaml</code>. It's the Deployment from Lesson 1 with two additions: a named port and a <code>strategy</code> block.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · web.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1          # at most 1 Pod above replicas during a rollout
+      maxUnavailable: 0    # never drop below replicas
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.29
+          ports:
+            - name: http
+              containerPort: 80</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f web.yaml
+kubectl -n m1-lab get deployment,replicaset,pods -o wide</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f web.yaml
+deployment.apps/web created
+$ kubectl -n m1-lab get deployment,replicaset,pods -o wide
+NAME                  READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES       SELECTOR
+deployment.apps/web   3/3     3            3           0s    web          nginx:1.29   app=web
+
+NAME                             DESIRED   CURRENT   READY   AGE   CONTAINERS   IMAGES       SELECTOR
+replicaset.apps/web-86cd85bfc9   3         3         3       0s    web          nginx:1.29   app=web,pod-template-hash=86cd85bfc9
+
+NAME                       READY   STATUS    RESTARTS   AGE   IP            NODE                   NOMINATED NODE   READINESS GATES
+pod/web-86cd85bfc9-9b644   1/1     Running   0          0s    10.244.0.84   scores-control-plane   &lt;none&gt;           &lt;none&gt;
+pod/web-86cd85bfc9-hw5qz   1/1     Running   0          0s    10.244.0.83   scores-control-plane   &lt;none&gt;           &lt;none&gt;</code></pre>
+    </figure>
+
+    <p>The <code>-o wide</code> columns show the wiring. The ReplicaSet's selector is your label plus a <code>pod-template-hash</code>, which is how each ReplicaSet tells its own Pods from another version's.</p>
+
+    <h3>Change the template, watch the rollout</h3>
+    <p>A Deployment's real job is replacing Pods safely when the template changes. Add an environment variable to the container.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · web.yaml</span>
+      </header>
+      <pre><code>            - name: http
+              containerPort: 80
+<span class="diff-add">+          env:</span><span class="diff-add">+            - name: GREETING</span><span class="diff-add">+              value: hello</span></code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f web.yaml
+kubectl -n m1-lab rollout status deployment/web
+kubectl -n m1-lab get replicasets</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f web.yaml
+deployment.apps/web configured
+$ kubectl -n m1-lab rollout status deployment/web
+Waiting for deployment "web" rollout to finish: 1 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 2 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 2 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 2 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 2 out of 3 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+deployment "web" successfully rolled out
+$ kubectl -n m1-lab get replicasets
+NAME             DESIRED   CURRENT   READY   AGE
+web-86cd85bfc9   0         0         0       1s
+web-dd495c996    3         3         3       1s</code></pre>
+    </figure>
+
+    <p>Two ReplicaSets now. The old one is scaled to zero and kept, which is what makes a rollback possible. The new one holds all three Pods. The Deployment controller moved Pods from one to the other a step at a time.</p>
+    <p>Two fields set the size of a step:</p>
+    <ul>
+      <li><code>maxSurge</code> is how many extra Pods may exist above <code>replicas</code> during the rollout.</li>
+      <li><code>maxUnavailable</code> is how many Pods may be missing below <code>replicas</code>.</li>
+    </ul>
+    <p>With <code>1</code> and <code>0</code>, the controller adds one new Pod, waits for it to be ready, then removes one old Pod, and repeats. Leave the block out and you get the defaults, <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment">25% max unavailable and 25% max surge</a>. Module 2 goes deeper, including rollbacks.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>An ECS service does two jobs: it keeps tasks running, and it registers them behind a name or a load balancer. Kubernetes splits those. The Deployment keeps Pods running. The Service, coming next, gives them an address.</p>
+      <p>The rollout knobs map across. <code>maxUnavailable</code> and <code>maxSurge</code> are the same idea as <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html"><code>minimumHealthyPercent</code> and <code>maximumPercent</code></a>, stated from the other direction.</p>
+    </aside>
+
+    <h2 id="service">A Service: one name for many Pods</h2>
+    <p>That rollout replaced every Pod, and every replacement got a new IP address. Anything that called the old addresses is now calling nothing. A Service fixes that. Save this as <code>web-svc.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · web-svc.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web          # send traffic to Pods with this label
+  ports:
+    - name: http
+      port: 80        # the port the Service listens on
+      targetPort: http  # the named container port on the Pod</code></pre>
+    </figure>
+
+    <p>A Service doesn't list Pods. It states a label query, and <a href="https://kubernetes.io/docs/concepts/services-networking/service/#defining-a-service">a controller keeps scanning for Pods that match</a>. <code>targetPort: http</code> refers to the port you named in the Deployment, so the number lives in one place.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f web-svc.yaml
+kubectl -n m1-lab get service web
+kubectl -n m1-lab get endpointslices -l kubernetes.io/service-name=web
+kubectl -n m1-lab get pods -o wide</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f web-svc.yaml
+service/web created
+$ kubectl -n m1-lab get service web
+NAME   TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE
+web    ClusterIP   10.96.131.42   &lt;none&gt;        80/TCP    2s
+$ kubectl -n m1-lab get endpointslices -l kubernetes.io/service-name=web
+NAME        ADDRESSTYPE   PORTS   ENDPOINTS                             AGE
+web-6svjt   IPv4          80      10.244.0.86,10.244.0.87,10.244.0.88   2s
+$ kubectl -n m1-lab get pods -o wide
+NAME                  READY   STATUS    RESTARTS   AGE   IP            NODE                   NOMINATED NODE   READINESS GATES
+web-dd495c996-2b7wf   1/1     Running   0          4s    10.244.0.86   scores-control-plane   &lt;none&gt;           &lt;none&gt;
+web-dd495c996-l9v5d   1/1     Running   0          3s    10.244.0.87   scores-control-plane   &lt;none&gt;           &lt;none&gt;
+web-dd495c996-xjr2q   1/1     Running   0          3s    10.244.0.88   scores-control-plane   &lt;none&gt;           &lt;none&gt;</code></pre>
+    </figure>
+
+    <p>Three things to match up:</p>
+    <ol>
+      <li>The Service has a <code>CLUSTER-IP</code>. It's a virtual address that stays put for as long as the Service exists.</li>
+      <li>The <a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlice</a> lists the real addresses behind it. Kubernetes created it for you and labelled it with the Service's name.</li>
+      <li>Those three addresses are the three Pod IPs in the last table.</li>
+    </ol>
+
+    <p class="pull-quote">Deployments find Pods by label. Services find Pods by label. Nothing points at a Pod by name.</p>
+
+    <h2 id="wiring">Try the wiring</h2>
+    <p>Before you break the real one, break this one. Pick a selector, then select a Pod to flip whether it's ready.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="wire-title">
+      <p class="tool-frame__title">
+        <span id="wire-title">Service wiring</span>
+        <span class="tag">Simulation</span>
+      </p>
+
+      <p id="wire-sel-label"><strong>Service selector</strong></p>
+      <div class="btn-row" role="group" aria-labelledby="wire-sel-label" id="wire-selectors"></div>
+
+      <p id="wire-pods-label"><strong>Pods in the namespace</strong> (select one to toggle Ready)</p>
+      <div class="pods" id="wire-pods" role="group" aria-labelledby="wire-pods-label"></div>
+
+      <div class="readout">
+        <span><strong id="wire-count">3</strong>endpoints that get traffic</span>
+      </div>
+      <ul class="event-log" id="wire-endpoints" aria-label="EndpointSlice addresses"></ul>
+      <p class="tool-frame__status" id="wire-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Two rules decide who gets traffic. The Pod's labels must include every label in the selector. And the Pod must be ready. A Pod that matches but isn't ready stays in the EndpointSlice, marked not ready, and gets nothing.</p>
+    <p>The <code>solo</code> Pod never matched. It could be healthy and still get no traffic from this Service, because the label is the only link.</p>
+
+    <hr class="divider">
+
+    <h2 id="dns">Cluster DNS names</h2>
+    <p>Nobody types a cluster IP. Every Service gets a DNS name of the form <a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#services"><code>service.namespace.svc.cluster.local</code></a>. To test it you need to be inside the cluster, so start a throwaway Pod.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab run toolbox --image=busybox:1.37 --restart=Never -- sleep 3600
+kubectl -n m1-lab exec toolbox -- nslookup web.m1-lab.svc.cluster.local</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab run toolbox --image=busybox:1.37 --restart=Never -- sleep 3600
+pod/toolbox created
+$ kubectl -n m1-lab exec toolbox -- nslookup web.m1-lab.svc.cluster.local
+Server:		10.96.0.10
+Address:	10.96.0.10:53
+
+
+Name:	web.m1-lab.svc.cluster.local
+Address: 10.96.131.42
+</code></pre>
+    </figure>
+
+    <p><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_run/"><code>kubectl run</code></a> makes a bare Pod, which is fine for a tool you'll delete. The name resolved to the Service's cluster IP. Now use the short name.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab exec toolbox -- wget -qO- http://web</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;head&gt;
+&lt;title&gt;Welcome to nginx!&lt;/title&gt;
+... (output trimmed)
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+    </figure>
+
+    <p>Just <code>web</code> worked. Here's why.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab exec toolbox -- cat /etc/resolv.conf</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>search m1-lab.svc.cluster.local svc.cluster.local cluster.local
+nameserver 10.96.0.10
+options ndots:5</code></pre>
+    </figure>
+
+    <p>The kubelet wrote that file. The search list starts with the Pod's own namespace, so <a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#namespaces-of-services">a bare name resolves inside that namespace</a>. To call a Service in another namespace, add the namespace: <code>web.m1-lab</code>.</p>
+    <p>This is why the same manifests can run in staging and production namespaces unchanged. The app calls <code>postgres</code>, and each namespace answers with its own.</p>
+
+    <h2 id="broken">Break the selector</h2>
+    <p>The most common Service bug is a label that doesn't match. Cause it. In <code>web-svc.yaml</code>, change the selector to a typo.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · web-svc.yaml</span>
+      </header>
+      <pre><code>  selector:
+<span class="diff-del">-    app: web          # send traffic to Pods with this label</span><span class="diff-add">+    app: wbe</span></code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f web-svc.yaml
+kubectl -n m1-lab get endpointslices -l kubernetes.io/service-name=web
+kubectl -n m1-lab exec toolbox -- wget -qO- -T 5 http://web</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>service/web configured
+NAME        ADDRESSTYPE   PORTS     ENDPOINTS   AGE
+web-6svjt   IPv4          &lt;unset&gt;   &lt;unset&gt;     40s
+wget: can't connect to remote host (10.96.131.42): Connection refused
+command terminated with exit code 1</code></pre>
+      <p class="code-block__note">Output of the three commands, in order.</p>
+    </figure>
+
+    <p>Read what did and didn't fail. The apply succeeded, because a selector that matches nothing is valid. The Service still exists and DNS still resolves. Only the EndpointSlice is empty, so the connection is refused.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ The fix</span>
+      <p>When a Service doesn't answer, check its endpoints first. Empty means the selector matches no ready Pod. Compare <code>kubectl describe service web</code> with <code>kubectl get pods --show-labels</code>. Put <code>app: web</code> back, apply, and the three addresses return.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>service/web configured
+$ kubectl -n m1-lab get endpointslices -l kubernetes.io/service-name=web
+NAME        ADDRESSTYPE   PORTS   ENDPOINTS                             AGE
+web-6svjt   IPv4          80      10.244.0.88,10.244.0.87,10.244.0.86   44s</code></pre>
+      <p class="code-block__note">After restoring the selector and applying.</p>
+    </figure>
+
+    <h2 id="types">Service types</h2>
+    <p>The Service you wrote has no <code>type</code>, so it's a <code>ClusterIP</code>. The <a href="https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types">type decides who can reach it</a>.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Type</th><th>Reachable from</th><th>Use it for</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Type"><code>ClusterIP</code></td><td data-label="Reachable from">Inside the cluster only. The default.</td><td data-label="Use it for">Almost everything. One service calling another.</td></tr>
+          <tr><td data-label="Type"><code>NodePort</code></td><td data-label="Reachable from">A fixed port on every node's IP.</td><td data-label="Use it for">Rarely on its own. Other pieces build on it.</td></tr>
+          <tr><td data-label="Type"><code>LoadBalancer</code></td><td data-label="Reachable from">Outside, through a load balancer that something else provides.</td><td data-label="Use it for">Exposing one Service on a cloud.</td></tr>
+          <tr><td data-label="Type">Headless</td><td data-label="Reachable from">Inside the cluster, with no virtual IP.</td><td data-label="Use it for">When clients need each Pod's own address.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Kubernetes <a href="https://kubernetes.io/docs/concepts/services-networking/service/#loadbalancer">doesn't ship a load balancer</a>. A <code>LoadBalancer</code> Service asks the platform for one. On a cloud, the cloud provides it. On kind it's <a href="https://kind.sigs.k8s.io/docs/user/loadbalancer/">cloud-provider-kind</a>, the program you ran in Module 0.</p>
+    <p>This course puts a Gateway in front of the app and keeps every Service as <code>ClusterIP</code>. That's one entry point to secure, and it's the same shape on your laptop and on EKS.</p>
+
+    <h3>Headless, in one look</h3>
+    <p>Headless isn't a type. It's a <code>ClusterIP</code> Service with <a href="https://kubernetes.io/docs/concepts/services-networking/service/#headless-services"><code>clusterIP: None</code></a>. Save this as <code>web-headless.yaml</code>, apply it, and ask DNS.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · web-headless.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Service
+metadata:
+  name: web-headless
+spec:
+  clusterIP: None     # headless: no virtual IP
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f web-headless.yaml
+kubectl -n m1-lab get services
+kubectl -n m1-lab exec toolbox -- nslookup web-headless.m1-lab.svc.cluster.local</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f web-headless.yaml
+service/web-headless created
+$ kubectl -n m1-lab get services
+NAME           TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE
+web            ClusterIP   10.96.131.42   &lt;none&gt;        80/TCP    21s
+web-headless   ClusterIP   None           &lt;none&gt;        80/TCP    2s</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab exec toolbox -- nslookup web-headless.m1-lab.svc.cluster.local
+Server:		10.96.0.10
+Address:	10.96.0.10:53
+
+
+Name:	web-headless.m1-lab.svc.cluster.local
+Address: 10.244.0.88
+Name:	web-headless.m1-lab.svc.cluster.local
+Address: 10.244.0.87
+Name:	web-headless.m1-lab.svc.cluster.local
+Address: 10.244.0.86</code></pre>
+    </figure>
+
+    <p>No cluster IP, and DNS returns <a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#services">every Pod's address</a> for the client to choose from. You'll use one in Module 2, where Postgres needs a stable name for one specific Pod.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>A <code>ClusterIP</code> Service with its DNS name is closest to <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect</a>: other services call a short name and the platform routes to the tasks behind it.</p>
+      <p>The EndpointSlice is the target group. In ECS the service <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html">registers tasks with the load balancer</a> for you. Here a controller fills the EndpointSlice from a label query, and a mismatched label is the new "target group has no targets".</p>
+    </aside>
+
+    <h2 id="reach">Port-forward and exec</h2>
+    <p>A <code>ClusterIP</code> isn't reachable from your Mac. For a quick look, <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/"><code>kubectl port-forward</code></a> opens a tunnel from a local port. Run it in one terminal and leave it running.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 1</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab port-forward service/web 8088:80</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">curl -sI http://localhost:8088</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>HTTP/1.1 200 OK
+Server: nginx/1.29.8
+Date: Thu, 24 Dec 2026 20:55:24 GMT
+Content-Type: text/html
+Content-Length: 896
+Last-Modified: Tue, 07 Apr 2026 11:37:12 GMT
+Connection: keep-alive
+ETag: "69d4ec68-380"
+Accept-Ranges: bytes</code></pre>
+    </figure>
+
+    <p>Terminal 1 shows the tunnel and each connection through it:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Forwarding from 127.0.0.1:8088 -&gt; 80
+Forwarding from [::1]:8088 -&gt; 80
+Handling connection for 8088</code></pre>
+    </figure>
+
+    <p>Stop it with <span class="kbd">Ctrl</span> + <span class="kbd">C</span>. Two cautions. It's a debugging tool, not how users reach your app. And given a Service, it <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/">picks one Pod</a> and stays on it. It doesn't spread requests around.</p>
+
+    <h3>Run a command inside a container</h3>
+    <p>You've been using it already. <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/"><code>kubectl exec</code></a> runs a command in a running container. Everything after <code>--</code> is the command.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab exec deploy/web -- nginx -v
+kubectl -n m1-lab exec deploy/web -- printenv GREETING</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab exec deploy/web -- nginx -v
+nginx version: nginx/1.29.8</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab exec deploy/web -- printenv GREETING
+hello</code></pre>
+    </figure>
+
+    <p><code>deploy/web</code> means "any one Pod of this Deployment". For a shell, add <code>-it</code>: <code>kubectl -n m1-lab exec -it deploy/web -- sh</code>. It only works if the image has a shell. Slim production images often don't, which is one reason to remember the toolbox Pod pattern.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p><code>kubectl exec</code> is <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-exec.html">ECS Exec</a>. Whether you're allowed is decided by Kubernetes RBAC, which Module 5 covers.</p>
+    </aside>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up</span>
+      <p>Delete what you made, and keep the namespace. Lesson 3 starts from an empty <code>m1-lab</code>.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete -f web.yaml -f web-svc.yaml -f web-headless.yaml
+kubectl -n m1-lab delete pod toolbox --now</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab delete -f web.yaml -f web-svc.yaml -f web-headless.yaml
+deployment.apps "web" deleted from m1-lab namespace
+service "web" deleted from m1-lab namespace
+service "web-headless" deleted from m1-lab namespace
+$ kubectl -n m1-lab delete pod toolbox --now
+pod "toolbox" deleted from m1-lab namespace</code></pre>
+    </figure>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="c">
+        <legend>1. A Service resolves in DNS, but every connection to it is refused. What do you check first?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>Whether the Deployment has enough replicas.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Whether the Service type should be <code>LoadBalancer</code>.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Whether the Service has endpoints, and if not, whether its selector matches the Pods' labels.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. No endpoints means no ready Pod matches the selector. Labels are the only link." data-wrong="Not quite. Look back at what was empty when you broke the selector."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. A Deployment has 4 replicas, <code>maxSurge: 1</code>, and <code>maxUnavailable: 0</code>. During a rollout, how many Pods can exist, and how many are always available?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Up to 5 exist, and at least 4 are available.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Up to 4 exist, and at least 3 are available.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Up to 8 exist, and at least 4 are available.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Surge adds above replicas. Unavailable subtracts below it. Here nothing may be subtracted." data-wrong="Not quite. maxSurge is how many extra, maxUnavailable is how many missing."></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>3. A Pod in namespace <code>shop</code> calls <code>http://cart</code>. Which Service answers?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Any Service named <code>cart</code> in the cluster, chosen at random.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>The Service named <code>cart</code> in <code>shop</code>, because the Pod's DNS search list starts with its own namespace.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>None. Services must be called by their full name.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The full name would be cart.shop.svc.cluster.local." data-wrong="Not quite. Look at the search line in /etc/resolv.conf again."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"A request comes in for a Service. How does it end up at a Pod, and what happens to it during a rolling update?" Answer in under a minute, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>A Pod is one or more containers sharing an IP address. Its <code>spec</code> is your request and its <code>status</code> is what the cluster sees.</li>
+      <li>A bare Pod has no owner, so nothing replaces it. Write a Deployment.</li>
+      <li>A rolling update moves Pods between two ReplicaSets. <code>maxSurge</code> and <code>maxUnavailable</code> set the step size.</li>
+      <li>A Service is a stable name and IP in front of whichever ready Pods match its selector. The matches live in an EndpointSlice.</li>
+      <li>Inside the cluster, call <code>service</code> or <code>service.namespace</code>. From your laptop, <code>port-forward</code> to look and <code>exec</code> to poke.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m1-l2" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (12)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pods</a>. The Kubernetes Authors, kubernetes.io. Smallest deployable unit, shared network, why bare Pods are rare.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. Rolling updates and the 25% defaults.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Selectors, named target ports, Service types, headless Services.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlices</a>. The Kubernetes Authors, kubernetes.io. What backs a Service, and the service-name label.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS for Services and Pods</a>. The Kubernetes Authors, kubernetes.io. Service names, search lists, headless records.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/">kubectl port-forward</a>. The Kubernetes Authors, kubernetes.io. Forwarding a local port, and how a Pod is picked.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/">kubectl exec</a>. The Kubernetes Authors, kubernetes.io. Running a command in a container.</li>
+        <li><a href="https://kind.sigs.k8s.io/docs/user/loadbalancer/">LoadBalancer</a>. The kind Authors, kind.sigs.k8s.io. cloud-provider-kind for LoadBalancer Services.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html">Amazon ECS task definitions</a>. Amazon Web Services, ECS Developer Guide. What a task definition describes.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-networking-awsvpc.html">Task networking with awsvpc</a>. Amazon Web Services, ECS Developer Guide. One network interface per task, localhost between containers.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html">Amazon ECS rolling deployments</a>. Amazon Web Services, ECS Developer Guide. Minimum healthy percent and maximum percent.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect</a>. Amazon Web Services, ECS Developer Guide. Short names between services.</li>
+      </ul>
+      <p>Also linked: <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_run/">kubectl run</a> (kubernetes.io), <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html">ECS service load balancing</a>, and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-exec.html">ECS Exec</a> (docs.aws.amazon.com). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-01-reconciliation.html">← Reconciliation: you declare, the cluster converges</a>
+      <a class="btn" href="lesson-03-config-and-labels.html">ConfigMaps, Secrets, namespaces, and labels →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+
+  var SELECTORS = [
+    { text: "app: web", want: { app: "web" } },
+    { text: "app: wbe", want: { app: "wbe" } },
+    { text: "app: web, tier: frontend", want: { app: "web", tier: "frontend" } }
+  ];
+  var pods = [
+    { name: "web-2b7wf", ip: "10.244.0.86", labels: { app: "web" }, ready: true },
+    { name: "web-l9v5d", ip: "10.244.0.87", labels: { app: "web" }, ready: true },
+    { name: "web-xjr2q", ip: "10.244.0.88", labels: { app: "web" }, ready: true },
+    { name: "solo", ip: "10.244.0.82", labels: { app: "solo" }, ready: true }
+  ];
+  var chosen = 0;
+  var selEl = el("wire-selectors"), podsEl = el("wire-pods"), listEl = el("wire-endpoints");
+
+  function matches(pod) {
+    var want = SELECTORS[chosen].want;
+    return Object.keys(want).every(function (k) { return pod.labels[k] === want[k]; });
+  }
+
+  function labelText(labels) {
+    return Object.keys(labels).map(function (k) { return k + "=" + labels[k]; }).join(",");
+  }
+
+  SELECTORS.forEach(function (s, i) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn";
+    b.textContent = s.text;
+    b.addEventListener("click", function () { chosen = i; render(); });
+    selEl.appendChild(b);
+  });
+
+  function render() {
+    Array.prototype.forEach.call(selEl.children, function (b, i) {
+      b.setAttribute("aria-pressed", i === chosen ? "true" : "false");
+    });
+
+    var hadFocus = podsEl.contains(document.activeElement) ? document.activeElement.getAttribute("data-name") : null;
+    podsEl.textContent = "";
+    pods.forEach(function (pod) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "pod" + (pod.ready ? "" : " pod--pending");
+      b.setAttribute("data-name", pod.name);
+      b.setAttribute("aria-label", "Pod " + pod.name + ", label " + labelText(pod.labels) + ", " + (pod.ready ? "Ready" : "Not ready") + ". Select to toggle.");
+      var st = document.createElement("span");
+      st.className = "pod__status";
+      st.textContent = pod.ready ? "✓ Ready" : "… NotReady";
+      var nm = document.createElement("span");
+      nm.className = "pod__name";
+      nm.textContent = pod.name;
+      var lb = document.createElement("span");
+      lb.className = "pod__name";
+      lb.textContent = labelText(pod.labels);
+      b.appendChild(st);
+      b.appendChild(nm);
+      b.appendChild(lb);
+      b.addEventListener("click", function () { pod.ready = !pod.ready; render(); });
+      podsEl.appendChild(b);
+    });
+    if (hadFocus) {
+      var keep = podsEl.querySelector('[data-name="' + hadFocus + '"]');
+      if (keep) keep.focus();
+    }
+
+    var matched = pods.filter(matches);
+    var serving = matched.filter(function (p) { return p.ready; });
+    el("wire-count").textContent = serving.length;
+    listEl.textContent = "";
+    if (!matched.length) {
+      var none = document.createElement("li");
+      none.textContent = "ENDPOINTS  <unset>";
+      listEl.appendChild(none);
+    }
+    matched.forEach(function (p) {
+      var li = document.createElement("li");
+      li.textContent = p.ip + ":80  ready=" + p.ready + "  " + p.name;
+      listEl.appendChild(li);
+    });
+
+    var msg;
+    if (!matched.length) msg = "No Pod carries every label in the selector. The Service exists, DNS resolves, and connections are refused.";
+    else if (!serving.length) msg = "Pods match, but none is ready. Nothing gets traffic until one passes its readiness check.";
+    else if (serving.length < matched.length) msg = "Traffic goes to " + serving.length + " of " + matched.length + " matching Pods. The rest are listed but marked not ready.";
+    else msg = "Every matching Pod is ready and gets traffic.";
+    el("wire-msg").textContent = msg;
+  }
+
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

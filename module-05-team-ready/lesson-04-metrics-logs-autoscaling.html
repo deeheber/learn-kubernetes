@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metrics, logs, and autoscaling · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 5 · Team-ready</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 4</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 5 · Lesson 4</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Metrics, logs, and autoscaling</h1>
+    <p>A team needs to see what the app is doing and trust it under load. Kubernetes gives you live numbers, short-lived logs, and an autoscaler that depends on one setting you chose in Module 1.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>The repo can now be deployed by a pipeline or by Argo CD. The next thing a team asks is how to see what's going on once it's running: how busy it is, what it logged, and whether it can take more load.</p>
+      <p>The hands-on part runs on your kind cluster and costs nothing. One section near the end explains what's different on EKS. It has nothing to run, so staging can stay down.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Read live CPU and memory with <code>kubectl top</code>, and say where the numbers come from.</li>
+      <li>Turn on the chart's HorizontalPodAutoscaler, load the api, and watch it scale out and back.</li>
+      <li>Work out the replica count an HPA will choose, and explain why requests decide it.</li>
+      <li>Get logs from one Pod, many Pods, or a Job, and say why they don't last.</li>
+      <li>Use events as the first place to look, and name where each kind of log goes on EKS.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#setup">Set up a copy to load</a></li>
+        <li><a href="#top">Live numbers with kubectl top</a></li>
+        <li><a href="#hpa">Turn on the autoscaler</a></li>
+        <li><a href="#load">Load it and watch</a></li>
+        <li><a href="#math">The arithmetic, and why requests matter</a></li>
+        <li><a href="#nodes">When the Pods don't fit: nodes</a></li>
+        <li><a href="#logs">Logs</a></li>
+        <li><a href="#events">Events: look here first</a></li>
+        <li><a href="#eks">What's different on EKS</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="setup">Set up a copy to load</h2>
+    <p>Install the chart into a namespace of its own, so a load test can't disturb anything else. This is the Module 3 install with a new namespace name.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the repo root</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl config current-context    # should print kind-scores
+
+kubectl create namespace team-a
+kubectl -n team-a create secret generic postgres \
+  --from-literal=password="$(openssl rand -hex 16)"
+read -rs FEED_KEY        # paste the key, then press Enter. Nothing is shown.
+kubectl -n team-a create secret generic feed --from-literal=key="$FEED_KEY"
+unset FEED_KEY
+
+helm install scores project/chart/score-tracker -n team-a --wait</code></pre>
+    </figure>
+
+    <p>If <code>cloud-provider-kind</code> isn't running, add <code>--set gateway.enabled=false</code> to that last line, and to the <code>helm upgrade</code> later. This lesson talks to the api from inside the cluster and doesn't need the Gateway.</p>
+
+    <h2 id="top">Live numbers with kubectl top</h2>
+    <p>Kubernetes doesn't measure Pods on its own. The numbers come from the <a href="https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/">resource metrics pipeline</a>: the kubelet on each node measures containers, and metrics-server collects those figures and serves them through the <code>metrics.k8s.io</code> API.</p>
+    <p>You installed metrics-server on kind in Module 3, Lesson 4. <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/"><code>kubectl top</code></a> is a client for that API.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl top nodes</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                   CPU(cores)   CPU(%)   MEMORY(bytes)   MEMORY(%)   
+scores-control-plane   308m         3%       1841Mi          11%         </code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a top pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                          CPU(cores)   MEMORY(bytes)   
+scores-api-676bbb74b5-mpngd   1m           30Mi            
+scores-api-676bbb74b5-pj5kg   1m           31Mi            
+scores-postgres-0             4m           28Mi            </code></pre>
+      <p class="code-block__note">Real output from kind. If you get an error about the metrics API, metrics-server is missing. Reinstall it with the command from Module 3, Lesson 4.</p>
+    </figure>
+
+    <p><code>1m</code> is one thousandth of a CPU core. An idle api Pod uses almost nothing.</p>
+    <p>These are right-now numbers. metrics-server keeps no history. It exists so the cluster can make scaling decisions, and it isn't a monitoring system. The EKS guide says the same: the metrics <a href="https://docs.aws.amazon.com/eks/latest/userguide/metrics-server.html">are for point-in-time analysis</a>, not for history.</p>
+
+    <h2 id="hpa">Turn on the autoscaler</h2>
+    <p>A <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">HorizontalPodAutoscaler</a>, HPA for short, is one more controller with one more loop. Its desired state is "keep average CPU near this target". Its only action is to change the replica count on a Deployment.</p>
+    <p>Your chart has had one since Module 3, switched off. Here are the values.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/chart/score-tracker/values.yaml (already there)</span>
+      </header>
+      <pre><code class="language-yaml">api:
+  replicas: 2
+  ...
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 60</code></pre>
+    </figure>
+
+    <p>And the template those values feed, at the end of <code>templates/api.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/api.yaml (already there)</span>
+      </header>
+      <pre><code>apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "api") | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage }}</code></pre>
+    </figure>
+
+    <p><code>scaleTargetRef</code> is the thing it scales. <code>minReplicas</code> and <code>maxReplicas</code> are the fence. The metric says: keep average CPU utilization at 60 percent.</p>
+    <p>One more line in that file matters. When autoscaling is on, the Deployment template leaves <code>replicas</code> out.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/api.yaml (already there)</span>
+      </header>
+      <pre><code>  {{- if not .Values.api.autoscaling.enabled }}
+  replicas: {{ .Values.api.replicas }}
+  {{- end }}</code></pre>
+    </figure>
+
+    <p>Two controllers must not both own one number. If the chart kept writing <code>replicas: 2</code>, every <code>helm upgrade</code> would undo whatever the HPA had decided. The Kubernetes docs recommend <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">removing <code>spec.replicas</code> from the manifest</a> when an HPA manages it.</p>
+    <p>Turn it on with an upgrade.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade scores project/chart/score-tracker -n team-a --set api.autoscaling.enabled=true
+sleep 45
+kubectl -n team-a get hpa scores-api</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, Helm's notes trimmed</span>
+      </header>
+      <pre><code>Release "scores" has been upgraded. Happy Helming!
+NAME         REFERENCE               TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+scores-api   Deployment/scores-api   cpu: 2%/60%   2         5         2          45s</code></pre>
+    </figure>
+
+    <p>Read <code>TARGETS</code> as current over target: 2 percent now, aiming for 60. If it says <code>&lt;unknown&gt;</code> for more than a minute, the HPA can't get metrics.</p>
+
+    <h2 id="load">Load it and watch</h2>
+    <p>Start one small Pod that requests the games list in a tight loop. It runs inside the cluster and reaches the api through its Service name.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a run load --image=busybox:1.37 --restart=Never -- \
+  /bin/sh -c 'while true; do wget -q -O- http://scores-api/api/games &gt;/dev/null; done'
+
+kubectl -n team-a get hpa scores-api --watch</code></pre>
+    </figure>
+
+    <p>Leave the watch running for three minutes, then press <span class="kbd">Ctrl</span> + <span class="kbd">C</span>. On the test cluster, checking every twenty seconds looked like this.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, sampled every 20 seconds, repeated headers removed</span>
+      </header>
+      <pre><code>NAME         REFERENCE               TARGETS         MINPODS   MAXPODS   REPLICAS   AGE
+scores-api   Deployment/scores-api   cpu: 43%/60%    2         5         2          65s
+scores-api   Deployment/scores-api   cpu: 631%/60%   2         5         2          85s
+scores-api   Deployment/scores-api   cpu: 377%/60%   2         5         5          105s
+scores-api   Deployment/scores-api   cpu: 269%/60%   2         5         5          2m5s
+scores-api   Deployment/scores-api   cpu: 274%/60%   2         5         5          3m6s</code></pre>
+    </figure>
+
+    <p>The Deployment went from two Pods to five in under a minute. Ask the HPA to explain itself. <code>describe</code> shows its reasoning.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a describe hpa scores-api
+kubectl -n team-a top pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, the first lines (name, labels, annotations) trimmed</span>
+      </header>
+      <pre><code>Metrics:                                               ( current / target )
+  resource cpu on pods  (as a percentage of request):  273% (136m) / 60%
+Min replicas:                                          2
+Max replicas:                                          5
+Deployment pods:                                       5 current / 5 desired
+Conditions:
+  Type            Status  Reason               Message
+  ----            ------  ------               -------
+  AbleToScale     True    ScaleDownStabilized  recent recommendations were higher than current one, applying the highest recent recommendation
+  ScaledToZero    False   NotScaledToZero      the HPA controller did not scale the workload to zero
+  ScalingActive   True    ValidMetricFound     the HPA was able to successfully calculate a replica count from cpu resource utilization (percentage of request)
+  ScalingLimited  True    TooManyReplicas      the desired replica count is more than the maximum replica count
+Events:
+  Type    Reason             Age    From                       Message
+  ----    ------             ----   ----                       -------
+  Normal  SuccessfulRescale  3m46s  horizontal-pod-autoscaler  New size: 2; reason: Current number of replicas below Spec.MinReplicas
+  Normal  SuccessfulRescale  2m31s  horizontal-pod-autoscaler  New size: 4; reason: cpu resource utilization (percentage of request) above target
+  Normal  SuccessfulRescale  2m16s  horizontal-pod-autoscaler  New size: 5; reason: cpu resource utilization (percentage of request) above target
+
+NAME                          CPU(cores)   MEMORY(bytes)   
+load                          180m         3Mi             
+scores-api-676bbb74b5-52dff   144m         41Mi            
+scores-api-676bbb74b5-6lcv5   126m         44Mi            
+scores-api-676bbb74b5-mpngd   143m         41Mi            
+scores-api-676bbb74b5-pj5kg   133m         43Mi            
+scores-api-676bbb74b5-qbtgg   138m         40Mi            
+scores-postgres-0             1146m        29Mi            </code></pre>
+    </figure>
+
+    <p>There's a lot in there. Take it one line at a time.</p>
+    <ul>
+      <li><strong><code>273% (136m) / 60%</code>.</strong> Each api Pod averages 136m of CPU. That's 273 percent of something, and the target is 60 percent of the same thing. The next section says what.</li>
+      <li><strong><code>ScalingLimited True, TooManyReplicas</code>.</strong> The HPA wants more than five and isn't allowed. <code>maxReplicas</code> is a safety fence, and this condition is how you find out you've hit it.</li>
+      <li><strong>The first event.</strong> "New size: 2, below Spec.MinReplicas". Turning autoscaling on removed <code>replicas</code> from the Deployment, which dropped it to the default of one for a moment. The HPA put it back to its minimum. That dip is a real cost of switching an HPA on, and it's harmless here.</li>
+      <li><strong>The last line of <code>top</code>.</strong> Postgres is using more than a full core. The api Pods aren't the bottleneck any more. The database is.</li>
+    </ul>
+    <p>That last point is the limit of autoscaling. It adds copies of the thing you pointed it at. If the slow part is somewhere else, more copies don't help, and can make it worse.</p>
+    <p>Stop the load and watch it settle.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a delete pod load
+kubectl -n team-a get hpa scores-api --watch</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, sampled, repeated headers removed</span>
+      </header>
+      <pre><code>pod "load" deleted from team-a namespace
+NAME         REFERENCE               TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+scores-api   Deployment/scores-api   cpu: 63%/60%   2         5         5          4m19s
+scores-api   Deployment/scores-api   cpu: 2%/60%    2         5         5          4m49s
+scores-api   Deployment/scores-api   cpu: 2%/60%    2         5         5          9m19s
+scores-api   Deployment/scores-api   cpu: 2%/60%    2         5         2          9m49s</code></pre>
+    </figure>
+
+    <p>CPU fell to 2 percent within a minute. The replica count stayed at five for five more minutes. That's deliberate. Scaling down uses a <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">stabilization window, 300 seconds by default</a>, so a brief quiet spell doesn't remove Pods you're about to need again. Scaling up has no such wait.</p>
+
+    <hr class="divider">
+
+    <h2 id="math">The arithmetic, and why requests matter</h2>
+    <p>The HPA checks every 15 seconds and uses one formula, <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">straight from the docs</a>:</p>
+
+    <p class="pull-quote">desired replicas = ceil( current replicas × current utilization ÷ target utilization )</p>
+
+    <p>Then it clamps the answer between <code>minReplicas</code> and <code>maxReplicas</code>. Try it with numbers close to the run above: two replicas, each using 316m against a 50m request, target 60.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="hpa-title">
+      <p class="tool-frame__title">
+        <span id="hpa-title">HPA calculator</span>
+        <span class="tag">The formula from the Kubernetes docs</span>
+      </p>
+
+      <div class="btn-row">
+        <span class="stepper">
+          <button class="btn" type="button" id="hc-rep-less" aria-label="Fewer current replicas">−</button>
+          <span>current replicas: <output id="hc-rep">2</output></span>
+          <button class="btn" type="button" id="hc-rep-more" aria-label="More current replicas">+</button>
+        </span>
+        <span class="stepper">
+          <button class="btn" type="button" id="hc-use-less" aria-label="Lower CPU use per Pod">−</button>
+          <span>CPU used per Pod: <output id="hc-use">316</output>m</span>
+          <button class="btn" type="button" id="hc-use-more" aria-label="Higher CPU use per Pod">+</button>
+        </span>
+      </div>
+      <div class="btn-row">
+        <span class="stepper">
+          <button class="btn" type="button" id="hc-req-less" aria-label="Lower CPU request">−</button>
+          <span>CPU request: <output id="hc-req">50</output>m</span>
+          <button class="btn" type="button" id="hc-req-more" aria-label="Higher CPU request">+</button>
+        </span>
+        <span class="stepper">
+          <button class="btn" type="button" id="hc-tgt-less" aria-label="Lower target">−</button>
+          <span>target: <output id="hc-tgt">60</output>%</span>
+          <button class="btn" type="button" id="hc-tgt-more" aria-label="Higher target">+</button>
+        </span>
+        <button class="btn btn--ghost" type="button" id="hc-reset">Reset</button>
+      </div>
+
+      <div class="readout">
+        <span><strong id="hc-util"></strong>current utilization (use ÷ request)</span>
+        <span><strong id="hc-raw"></strong>formula result</span>
+        <span><strong id="hc-final"></strong>after min 2, max 5</span>
+      </div>
+      <p class="tool-frame__status" id="hc-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Now raise the CPU request from 50m to 300m and leave everything else alone. Utilization drops to about 105 percent, and the answer drops from "far past the maximum" to four. The Pods and the load didn't change. Only the request did, and the decision changed with it.</p>
+    <p>That's because utilization is <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">a percentage of the container's request</a>, not of a core and not of the node. In Module 1 a request was a promise to the scheduler. Here it's also the ruler the autoscaler measures with.</p>
+    <ul>
+      <li><strong>Request too low:</strong> normal traffic reads as overload, and the HPA runs at maximum all day.</li>
+      <li><strong>Request too high:</strong> real overload reads as fine, and the HPA never moves.</li>
+      <li><strong>No request:</strong> the docs say utilization is <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">undefined and the autoscaler takes no action</a>.</li>
+    </ul>
+    <p>The chart's 50m is small because an idle api uses 1m. A team would set it from <code>kubectl top</code> under realistic traffic, then pick a target that leaves headroom.</p>
+
+    <h2 id="nodes">When the Pods don't fit: nodes</h2>
+    <p>The HPA only creates Pods. It doesn't know whether there's room for them. On kind there's one node, and five small Pods fit. If they didn't, the extras would sit in <code>Pending</code>, as in Module 1.</p>
+    <p>On your EKS cluster a second layer takes over. <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">EKS Auto Mode watches for Pods that can't be scheduled</a> and starts nodes to run them, then removes nodes that are no longer needed. You saw the first half in Module 4: the first node, a <code>c6a.large</code>, appeared only after the first Pods were created.</p>
+    <p>So scaling on EKS is two loops stacked: the HPA changes how many Pods you want, and Auto Mode changes how many nodes exist to hold them. Requests feed both. The scheduler and the node autoscaler size things by what Pods request, not by what they use.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>The HPA is <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html">ECS Service Auto Scaling</a> with a target tracking policy: hold average CPU at a target by changing the service's desired count.</p>
+      <p>One difference catches people. ECS measures CPU against what the task reserves, and you set that once in the task definition. In Kubernetes the same role is played by the container's <code>requests</code>, which many charts leave unset. An HPA on a Pod with no CPU request does nothing.</p>
+    </aside>
+
+    <h2 id="logs">Logs</h2>
+    <p>The contract is the one you know from ECS: write to stdout and stderr, and the platform collects it. <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/"><code>kubectl logs</code></a> reads what was collected. Four forms cover most days.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash"># One Pod, picked for you from a Deployment
+kubectl -n team-a logs deployment/scores-api --tail=2
+
+# Every Pod behind a label, with the Pod name on each line
+kubectl -n team-a logs -l app.kubernetes.io/name=api --prefix --since=10m --tail=4
+
+# Follow new lines as they arrive (Ctrl + C to stop)
+kubectl -n team-a logs -l app.kubernetes.io/name=api --prefix -f</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output of the first two, from a second test run, so the Pod names differ from the ones above</span>
+      </header>
+      <pre><code>Found 2 pods, using pod/scores-api-676bbb74b5-2qvjr
+api listening on 8080 for league pwhl
+[pod/scores-api-676bbb74b5-2qvjr/api] api listening on 8080 for league pwhl
+[pod/scores-api-676bbb74b5-pj5kg/api] api listening on 8080 for league pwhl</code></pre>
+    </figure>
+
+    <ul>
+      <li><code>deployment/NAME</code> is a shortcut that picks one Pod. The first line of output tells you which. For a bug that hits one replica, that's not enough.</li>
+      <li><code>-l</code> with a label selector reads all matching Pods. <code>--prefix</code> says which line came from where. The labels are the ones your chart has set since Module 3.</li>
+      <li><code>--since=10m</code> limits by time. <code>--tail</code> limits by line count. Use one of them, or you get everything.</li>
+    </ul>
+    <p>Jobs work the same way. This is from Module 4, where the first scores Job ran on staging.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from Module 4</span>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores logs job/first-scores</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>scores: stored 55 games for pwhl (backfill)</code></pre>
+    </figure>
+
+    <p>For a crash loop, remember what Module 1 found on this cluster. Plain <code>kubectl logs POD</code> shows the failed container's output while the Pod is in backoff. <code>--previous</code> is for when the container is running again and you want the run before it.</p>
+
+    <h3>Why they don't last</h3>
+    <p>These logs are files on the node, and the kubelet serves them on request. When the Pod is deleted, or the node goes away, they go too. The docs put the requirement plainly: in a cluster, logs need <a href="https://kubernetes.io/docs/concepts/cluster-administration/logging/">storage and a lifecycle independent of nodes, Pods, and containers</a>.</p>
+    <p>You just saw why it matters. The HPA removed three api Pods when the load stopped. Their logs went with them. On a cluster where nodes come and go too, anything you want to read tomorrow has to be shipped somewhere today. Kubernetes doesn't do that for you.</p>
+
+    <h2 id="events">Events: look here first</h2>
+    <p>Logs are what your app said. Events are what the cluster did: scheduled, pulled, started, killed, scaled, failed. When something's wrong and you don't know where, read events before logs.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a get events --sort-by=.lastTimestamp | tail -12
+kubectl -n team-a get events --field-selector involvedObject.kind=Deployment,involvedObject.name=scores-api</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output of the second command, from the test run</span>
+      </header>
+      <pre><code>LAST SEEN   TYPE     REASON              OBJECT                  MESSAGE
+13m         Normal   ScalingReplicaSet   deployment/scores-api   Scaled up replica set scores-api-676bbb74b5 from 0 to 2
+12m         Normal   ScalingReplicaSet   deployment/scores-api   Scaled down replica set scores-api-676bbb74b5 from 2 to 1
+12m         Normal   ScalingReplicaSet   deployment/scores-api   Scaled up replica set scores-api-676bbb74b5 from 1 to 2
+11m         Normal   ScalingReplicaSet   deployment/scores-api   Scaled up replica set scores-api-676bbb74b5 from 2 to 4
+11m         Normal   ScalingReplicaSet   deployment/scores-api   Scaled up replica set scores-api-676bbb74b5 from 4 to 5
+3m28s       Normal   ScalingReplicaSet   deployment/scores-api   Scaled down replica set scores-api-676bbb74b5 from 5 to 2</code></pre>
+    </figure>
+
+    <p>That's the whole lesson so far as a timeline: install, the dip to one when autoscaling was switched on, the climb to five, and the return to two.</p>
+    <p>Two habits make events useful. Filter them, because a busy namespace produces hundreds. And read them soon. The API server keeps events for <a href="https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/">one hour by default</a>, and a managed cluster may set its own value. They're a recent-history tool, not an audit trail.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up</span>
+      <p>Remove the release, then the namespace. The second command also deletes the Postgres volume that <code>helm uninstall</code> leaves behind.</p>
+      <p><code>helm uninstall scores -n team-a</code><br><code>kubectl delete namespace team-a</code></p>
+    </aside>
+
+    <h2 id="eks">What's different on EKS</h2>
+    <p>Everything above was run on kind. The same autoscaling test was also run once on the course's staging cluster, and its output is below. The rest of this section is what the AWS docs say you'd need to change or add. There's nothing you have to run.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Signal</th><th>On EKS with this course's Terraform</th><th>What a team usually adds</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Signal">Pod CPU and memory</td><td data-label="This course">Not available. Metrics Server <a href="https://docs.aws.amazon.com/eks/latest/userguide/metrics-server.html">isn't deployed by default</a> in EKS clusters, so until you add it, <code>kubectl top</code> and an HPA have no metrics API to read. On the course's cluster, <code>kubectl top nodes</code> answered <code>error: Metrics API not available</code>.</td><td data-label="Team adds">Metrics Server, which EKS offers as a <a href="https://docs.aws.amazon.com/eks/latest/userguide/community-addons.html">community add-on</a>.</td></tr>
+          <tr><td data-label="Signal">Control plane logs</td><td data-label="This course">On. The EKS module sends the <code>audit</code>, <code>api</code>, and <code>authenticator</code> logs to <a href="https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html">CloudWatch Logs</a>, kept for 7 days.</td><td data-label="Team adds">Longer retention where an audit needs it.</td></tr>
+          <tr><td data-label="Signal">Application logs</td><td data-label="This course">On the node only. <code>kubectl logs</code> works, and nothing is shipped.</td><td data-label="Team adds">A log shipper. AWS documents <a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Container-Insights-EKS-logs.html">Fluent Bit sending container logs to CloudWatch Logs</a>.</td></tr>
+          <tr><td data-label="Signal">Dashboards and history</td><td data-label="This course">None.</td><td data-label="Team adds">CloudWatch Container Insights, through the <a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/install-CloudWatch-Observability-EKS-addon.html">CloudWatch Observability add-on</a>, or Prometheus and Grafana.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+
+    <p>To see it on staging, the course's test installed Metrics Server with the Module 3 chart command, minus one flag: it left out <code>--kubelet-insecure-tls</code>, and metrics arrived without it. Then it turned on the chart's autoscaler and ran the same load Pod as above.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · staging on EKS</span>
+      </header>
+      <pre><code>NAME         REFERENCE               TARGETS         MINPODS   MAXPODS   REPLICAS   AGE
+scores-api   Deployment/scores-api   cpu: 6%/60%     2         5         2          51s
+scores-api   Deployment/scores-api   cpu: 316%/60%   2         5         4          114s
+scores-api   Deployment/scores-api   cpu: 98%/60%    2         5         5          2m24s
+
+Normal  SuccessfulRescale  3m28s  horizontal-pod-autoscaler  New size: 4; reason: cpu resource utilization (percentage of request) above target
+Normal  SuccessfulRescale  3m13s  horizontal-pod-autoscaler  New size: 5; reason: cpu resource utilization (percentage of request) above target</code></pre>
+      <p class="code-block__note">From the course's test run on staging on 2026-12-24: three samples of <code>kubectl get hpa</code> with the columns realigned, and two events from <code>kubectl describe hpa</code>. All five api Pods fit on the one <code>c6a.large</code> node, so Auto Mode added no nodes.</p>
+    </figure>
+
+    <p>The control plane row is the one you already have. In Module 4's <code>cluster.tf</code> the line <code>cloudwatch_log_group_retention_in_days = 7</code> set the retention, and the module's default log types did the rest. The <code>audit</code> log records who did what through the API. The <code>authenticator</code> log records which IAM principal mapped to which Kubernetes identity. Those two answer most "who changed that" and "why can't I get in" questions.</p>
+    <p>When staging is up, this reads the last ten minutes. The log group name follows the pattern in the EKS guide.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · for when staging is up</span>
+      </header>
+      <pre><code class="language-bash">aws logs tail /aws/eks/scores-staging/cluster --since 10m --region us-west-2</code></pre>
+      <p class="code-block__note">Not run for this course, so no output is shown.</p>
+    </figure>
+
+    <p>The course leaves the other three rows empty on purpose. Each adds cost and something to operate, and for two services in a learning environment <code>kubectl</code> is enough. When you hand this repo to a team, that table is the first conversation: what do we need to see, and for how long?</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>On ECS you'd set the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html"><code>awslogs</code> log driver</a> in the task definition, or route through <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_firelens.html">FireLens</a>, and logs arrive in CloudWatch with no agent of yours. Kubernetes has no per-Pod log driver. The equivalent is a shipper that runs on every node, and Fluent Bit is the same engine FireLens uses.</p>
+      <p><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cloudwatch-container-insights.html">Container Insights</a> exists for both. And the service events tab you check first in the ECS console is <code>kubectl get events</code> here.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. An HPA targets 60 percent CPU. Three Pods each use 90m, and each requests 100m. How many replicas does it want?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>3. Usage is under one core, so nothing changes.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>5. Three times 90 over 60 is 4.5, rounded up.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>4. It adds one Pod at a time.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Utilization is 90 percent of the request, and ceil(3 × 90 ÷ 60) is 5." data-wrong="Not quite. Utilization is use divided by request, so 90 percent. Put that in the formula and round up."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. An HPA shows <code>cpu: &lt;unknown&gt;/60%</code> and never scales. What are the two most likely causes?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The Deployment has too few replicas, or the node is full.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The image is too large, or the Service has no endpoints.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>metrics-server isn't running, or the container has no CPU request.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. No metrics API means nothing to read, and no request means nothing to divide by." data-wrong="Not quite. Think about the two inputs the formula needs: a measurement, and a request to compare it with."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. A Pod crashed an hour ago and was replaced. Its logs aren't in <code>kubectl logs</code> any more. Why, and what's the fix?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Container logs live on the node with the Pod. To keep them, ship them to storage outside the cluster's Pods and nodes.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Kubernetes deletes logs after one hour. Raise the retention setting on the Deployment.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>The logs are in etcd. Query the API server with a longer timeout.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. kubectl logs reads from the node. Anything you need later has to be shipped." data-wrong="Not quite. There&#x27;s no log retention setting on a Deployment, and logs aren&#x27;t stored in etcd."></p>
+      </fieldset>
+
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Traffic doubles at 7 pm on game nights. Walk me through what happens in your cluster, from the first slow request to the extra node." Answer in under two minutes, without notes. Name both loops and what each one reads. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>metrics-server collects current CPU and memory from kubelets and serves them through the metrics API. <code>kubectl top</code> and the HPA both read it. It keeps no history.</li>
+      <li>An HPA is a loop that sets replicas: ceil(current × utilization ÷ target), clamped between min and max, checked every 15 seconds.</li>
+      <li>Utilization is use divided by the container's request. A wrong or missing request breaks autoscaling.</li>
+      <li>Scale-up is fast. Scale-down waits five minutes by default. Hitting the maximum shows up as <code>ScalingLimited</code>.</li>
+      <li>The HPA adds Pods. On EKS, Auto Mode adds nodes when those Pods don't fit. More Pods don't help if the bottleneck is elsewhere.</li>
+      <li><code>kubectl logs</code> reads files on the node, by Pod, Deployment, label, or Job. They disappear with the Pod or node.</li>
+      <li>Events are the cluster's own account of what it did, kept for about an hour. Read them first.</li>
+      <li>On EKS this course turns on control plane logs only. Metrics Server, log shipping, and dashboards are choices a team makes.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m5-l4" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (10)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a>. The Kubernetes Authors, kubernetes.io. The formula, the 15 second period, requests, <code>spec.replicas</code>, and the stabilization window.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/">Resource metrics pipeline</a>. The Kubernetes Authors, kubernetes.io. Where <code>kubectl top</code> numbers come from.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/">kubectl logs</a>. The Kubernetes Authors, kubernetes.io. Selectors, <code>--since</code>, <code>--tail</code>, <code>--prefix</code>, and <code>-f</code>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/cluster-administration/logging/">Logging Architecture</a>. The Kubernetes Authors, kubernetes.io. Node-level logs and why cluster-level logging needs separate storage.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/metrics-server.html">View resource usage with the Kubernetes Metrics Server</a>. Amazon Web Services, EKS User Guide. Not deployed by default, and point-in-time only.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. Amazon Web Services, EKS User Guide. Node scaling for Pods that can't be scheduled.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html">Send control plane logs to CloudWatch Logs</a>. Amazon Web Services, EKS User Guide. The log types and where they go.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Container-Insights-EKS-logs.html">Send logs to CloudWatch Logs</a>. Amazon Web Services, CloudWatch User Guide. Fluent Bit for container logs.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html">Automatically scale your Amazon ECS service</a>. Amazon Web Services, ECS Developer Guide. Service Auto Scaling and target tracking.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html">Send Amazon ECS logs to CloudWatch</a>. Amazon Web Services, ECS Developer Guide. The <code>awslogs</code> log driver.</li>
+      </ul>
+      <p>Also linked: <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/">kubectl top</a> and <a href="https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/">kube-apiserver</a> for the event retention default (kubernetes.io); <a href="https://docs.aws.amazon.com/eks/latest/userguide/community-addons.html">Community add-ons</a> (EKS User Guide); <a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/install-CloudWatch-Observability-EKS-addon.html">CloudWatch Observability EKS add-on</a> (CloudWatch User Guide); <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_firelens.html">FireLens</a> and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cloudwatch-container-insights.html">Container Insights</a> (ECS Developer Guide). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-05-team-ready/lesson-03-argo-cd.html">← Argo CD, and promotion by pull request</a>
+      <a class="btn" href="../module-05-team-ready/lesson-05-upgrades-break-and-fix.html">Upgrades, and break and fix →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  var MIN = 2, MAX = 5;
+  var s;
+
+  function render() {
+    var util = Math.round(s.use / s.req * 100);
+    var raw = Math.ceil(s.rep * (s.use / s.req * 100) / s.tgt);
+    var ratio = (s.use / s.req * 100) / s.tgt;
+    // The controller skips scaling when the ratio is within 10% of 1.0.
+    if (Math.abs(ratio - 1) <= 0.1) raw = s.rep;
+    var fin = Math.max(MIN, Math.min(MAX, raw));
+    el("hc-rep").textContent = s.rep;
+    el("hc-use").textContent = s.use;
+    el("hc-req").textContent = s.req;
+    el("hc-tgt").textContent = s.tgt;
+    el("hc-util").textContent = util + "%";
+    el("hc-raw").textContent = raw + (raw === 1 ? " replica" : " replicas");
+    el("hc-final").textContent = fin + (fin === 1 ? " replica" : " replicas");
+    var msg;
+    if (Math.abs(ratio - 1) <= 0.1) msg = "Within 10% of the target, so the HPA leaves the count alone.";
+    else if (raw > MAX) msg = "The formula wants " + raw + ". maxReplicas holds it at " + MAX + ", and the HPA reports ScalingLimited.";
+    else if (raw < MIN) msg = "The formula wants " + raw + ". minReplicas holds it at " + MIN + ".";
+    else if (fin > s.rep) msg = "Scale out from " + s.rep + " to " + fin + ".";
+    else if (fin < s.rep) msg = "Scale in from " + s.rep + " to " + fin + ", after the stabilization window.";
+    else msg = "No change.";
+    el("hc-msg").textContent = "ceil(" + s.rep + " \u00d7 " + util + " \u00f7 " + s.tgt + "). " + msg;
+  }
+
+  function reset() { s = { rep: 2, use: 316, req: 50, tgt: 60 }; render(); }
+
+  function step(key, by, lo, hi) {
+    return function () { s[key] = Math.max(lo, Math.min(hi, s[key] + by)); render(); };
+  }
+
+  el("hc-rep-less").addEventListener("click", step("rep", -1, 1, 10));
+  el("hc-rep-more").addEventListener("click", step("rep", 1, 1, 10));
+  el("hc-use-less").addEventListener("click", step("use", -20, 1, 1000));
+  el("hc-use-more").addEventListener("click", step("use", 20, 1, 1000));
+  el("hc-req-less").addEventListener("click", step("req", -50, 50, 500));
+  el("hc-req-more").addEventListener("click", step("req", 50, 50, 500));
+  el("hc-tgt-less").addEventListener("click", step("tgt", -10, 30, 90));
+  el("hc-tgt-more").addEventListener("click", step("tgt", 10, 30, 90));
+  el("hc-reset").addEventListener("click", reset);
+  reset();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "\u2713 " : "\u2715 ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

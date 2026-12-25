@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy the chart, and break and fix · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 4 · EKS with Terraform</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 7</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 4 · Lesson 7</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--paid">$ Costs money in AWS</span>
+    </div>
+    <h1>Deploy the chart, and break and fix</h1>
+    <p>Everything is in place. One command installs your chart on EKS, and a load balancer gives it a public address. Then you'll make a Pod call AWS in two ways it shouldn't, learn to tell the failures apart, and take the whole environment down cleanly.</p>
+  </header>
+
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">$ This lesson costs money</span>
+      <p><strong>Creates:</strong> the Helm release. Its Gateway becomes an Application Load Balancer, and its Pods make Auto Mode start a node (one <code>c6a.large</code> in the test run). Both bill by the hour. With this lesson the whole environment is running.</p>
+      <p><strong>Costs:</strong> about $0.30 an hour, or $7 a day, for one full environment at us-west-2 list prices on 2026-12-24. That figure includes the one <code>c6a.large</code> node seen in the test run. It rises with more nodes.</p>
+      <p><strong>To stop paying:</strong> <code>make down ENV=staging</code>. The last step of this lesson walks you through it.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p><code>make up ENV=staging</code> has finished, so staging has a cluster, a database, roles, and an accepted GatewayClass. Your images are in ECR from Lesson 3. If staging is down, run <code>make up ENV=staging</code> first. If <code>project/.generated/image-api.json</code> is missing, run <code>make images</code> with a tag you haven't used.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Deploy the chart to EKS from Terraform outputs, with nothing account-specific in git.</li>
+      <li>Verify a deployment from the outside in: release, Pods, node, Gateway, page.</li>
+      <li>Tell "denied as a role" from "no identity at all" by reading one error message.</li>
+      <li>Tear an environment down in the right order, and check for what's left.</li>
+      <li>Answer the interview questions this module prepares you for.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#target">The deploy target</a></li>
+        <li><a href="#deploy">Deploy</a></li>
+        <li><a href="#worker">Run the worker once</a></li>
+        <li><a href="#verify">Verify from the outside in</a></li>
+        <li><a href="#ship">Optional: ship a change</a></li>
+        <li><a href="#lab">Lab: a forbidden AWS call from a Pod</a></li>
+        <li><a href="#teardown">The one teardown procedure</a></li>
+        <li><a href="#leftovers">The leftover checklist</a></li>
+        <li><a href="#interview">Interview questions for this module</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="target">The deploy target</h2>
+    <p>Add the last target to <code>project/Makefile</code>, after <code>images</code>. It's dense, so take it in two pieces.</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (add)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile"># FEED_KEY must be set in your shell. It goes into a Kubernetes Secret and nowhere else.
+deploy:
+	@test -n "$$FEED_KEY" || { echo "Set FEED_KEY first"; exit 1; }
+	@test -f $(OUT)/image-api.json || { echo "Run make images first"; exit 1; }
+	NS="$$($(TF_ENV) output -raw app_namespace)"; REL="$$($(TF_ENV) output -raw release_name)"; REG="$$($(TF_BOOT) output -raw ecr_registry)"; \
+	digest() { python3 -c "import json;print(json.load(open('$(OUT)/image-$$1.json'))['containerimage.digest'])"; }; \</code></pre>
+    </figure>
+
+    <ul>
+      <li>Two guards stop early with a clear message: no feed key, or no image digests.</li>
+      <li><code>NS</code> and <code>REL</code> come from Terraform outputs. These are the same values the Pod Identity associations were built from in Lesson 5, so the ServiceAccount names can't drift.</li>
+      <li><code>digest</code> is a small shell function that reads a digest from the files <code>make images</code> wrote.</li>
+    </ul>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (the rest of deploy)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile">	printf 'image:\n  api:\n    repository: %s/score-api\n    digest: %s\n  worker:\n    repository: %s/score-worker\n    digest: %s\ndatabase:\n  mode: external\n  external:\n    host: %s\n    secretArn: %s\nnotify:\n  mode: sns\n  snsTopicArn: %s\ngateway:\n  className: eks-auto-alb\n' \
+	  "$$REG" "$$(digest api)" "$$REG" "$$(digest worker)" \
+	  "$$($(TF_ENV) output -raw database_host)" "$$($(TF_ENV) output -raw database_secret_arn)" "$$($(TF_ENV) output -raw finals_topic_arn)" \
+	  &gt; $(OUT)/values-$(ENV).yaml; \
+	kubectl create namespace "$$NS" --dry-run=client -o yaml | kubectl apply -f - ; \
+	kubectl -n "$$NS" create secret generic feed --from-literal=key="$$FEED_KEY" --dry-run=client -o yaml | kubectl apply -f - ; \
+	helm upgrade --install "$$REL" $(CHART) -n "$$NS" -f $(OUT)/values-$(ENV).yaml --wait --timeout 10m</code></pre>
+    </figure>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ These two blocks are one command</span>
+      <p>The first block ends with a backslash, which tells <code>make</code> the command continues on the next line. So the second block has to start on the very next line, with no blank line between them. Recipe lines also start with a tab, not spaces. With a blank line in between, <code>make deploy</code> fails with <code>Error: release name is invalid</code> and <code>error: name must be specified</code>, because the shell variables set in the first half are gone by the second. That's what happened in the course's own replay of this lesson.</p>
+    </aside>
+
+    <p>The <code>printf</code> writes a values file into <code>.generated/</code>, which is gitignored. It's a filled-in copy of the example file your chart already has:</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/chart/score-tracker/values-eks.example.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml"># What an EKS environment overrides. `make deploy ENV=staging` writes a real
+# copy of this from Terraform outputs into .generated/ (gitignored).
+image:
+  api:
+    repository: &lt;account-id&gt;.dkr.ecr.us-west-2.amazonaws.com/score-api
+    digest: sha256:&lt;digest printed by make images&gt;
+  worker:
+    repository: &lt;account-id&gt;.dkr.ecr.us-west-2.amazonaws.com/score-worker
+    digest: sha256:&lt;digest printed by make images&gt;
+
+database:
+  mode: external
+  external:
+    host: &lt;database_host output&gt;
+    secretArn: &lt;database_secret_arn output&gt;
+
+notify:
+  mode: sns
+  snsTopicArn: &lt;finals_topic_arn output&gt;
+
+gateway:
+  className: eks-auto-alb</code></pre>
+    </figure>
+
+    <p>The real file contains your account ID, the database endpoint, and two ARNs. None of that belongs in a public repository, and none of it needs to be there. It can be rebuilt from Terraform outputs at any time. The example is what you commit.</p>
+    <p>The last three lines create the namespace, create the feed Secret, and run <a href="https://helm.sh/docs/helm/helm_upgrade/"><code>helm upgrade --install</code></a>, which installs the release if it's missing and upgrades it if it's there. The <code>--dry-run=client -o yaml | kubectl apply -f -</code> pattern makes the first two safe to repeat.</p>
+    <p>Your Makefile should now match <code>solutions/module-04-eks/Makefile</code>, apart from the <code>CHART</code> and <code>SERVICES</code> defaults.</p>
+
+    <h2 id="deploy">Deploy</h2>
+    <p>The feed key goes into your shell, then into a Kubernetes Secret, and nowhere else. <code>read -rs</code> takes it without showing it or saving it in your shell history. Paste the same key you used in Module 2 and press Return.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">read -rs FEED_KEY &amp;&amp; export FEED_KEY
+make deploy ENV=staging</code></pre>
+    </figure>
+
+    <p>While that waits, open a second terminal and watch the cluster react.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2, from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">export KUBECONFIG=$PWD/.generated/staging.kubeconfig
+kubectl -n scores get pods --watch</code></pre>
+    </figure>
+
+    <p>The api Pods sit in <code>Pending</code> at first. There's no node. Auto Mode <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">adds nodes when Pods can't be scheduled</a>, so it starts one. In the test run the first install took about 2 minutes, node start included. Then Helm reports the release.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ helm list -n scores
+NAME  	NAMESPACE	REVISION	UPDATED                             	STATUS  	CHART              	APP VERSION
+scores	scores   	1       	2026-12-24 12:34:09.625567 -0800 PST	deployed	score-tracker-0.1.0	0.1.0      </code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ If the install times out</span>
+      <p><code>--wait</code> holds until the api Pods are Ready, and Ready means the database answered. Run <code>kubectl -n scores get pods</code>, then <code>kubectl -n scores logs deploy/scores-api</code>. An AWS error about the secret points at Lesson 5. A connection timeout points at the security group in Lesson 4. The lab below teaches you to read the first kind.</p>
+    </aside>
+
+    <h2 id="worker">Run the worker once</h2>
+    <p>The database is brand new and empty, and the CronJobs won't fire until their schedule comes round. Start both jobs by hand, the way the chart's notes suggest. <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/"><code>kubectl create job --from</code></a> makes a one-off Job from a CronJob's template.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores create job first-standings --from=cronjob/scores-standings
+kubectl -n scores wait --for=condition=complete --timeout=180s job/first-standings
+kubectl -n scores logs job/first-standings
+
+kubectl -n scores create job first-scores --from=cronjob/scores-scores
+kubectl -n scores wait --for=condition=complete --timeout=180s job/first-scores
+kubectl -n scores logs job/first-scores</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>job.batch/first-standings created
+job.batch/first-standings condition met
+standings: stored 12 teams for pwhl
+job.batch/first-scores created
+job.batch/first-scores condition met
+$ kubectl -n scores logs job/first-scores
+scores: stored 55 games for pwhl (backfill)</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24. Your counts depend on the day.</p>
+    </figure>
+
+    <p>That short log shows the whole path worked. The worker Pod got an AWS identity, read the database password from Secrets Manager, connected to RDS over TLS through the security group, created its tables, and called the feed through the NAT gateway. <code>(backfill)</code> means it found an empty database and loaded the season.</p>
+
+    <h2 id="verify">Verify from the outside in</h2>
+    <p>Check each layer once, so you know what healthy looks like before you break things.</p>
+
+    <h3>The Gateway and its address</h3>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores get gateway,httproute
+kubectl -n scores wait --for=condition=Programmed --timeout=10m gateway/scores-gateway</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n scores get gateway,httproute
+NAME                                               CLASS          ADDRESS                                                                PROGRAMMED   AGE
+gateway.gateway.networking.k8s.io/scores-gateway   eks-auto-alb   k8s-scores-scoresga-0a1b2c3d4e-1234567890.us-west-2.elb.amazonaws.com   Unknown      114s
+
+NAME                                             HOSTNAMES   AGE
+httproute.gateway.networking.k8s.io/scores-api               114s
+gateway.gateway.networking.k8s.io/scores-gateway condition met</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24. The load balancer name is a placeholder.</p>
+    </figure>
+
+    <p>The address is a load balancer DNS name. <code>PROGRAMMED</code> was still <code>Unknown</code> at 114 seconds, because AWS was building the load balancer. The <code>wait</code> returns when it's ready. Now ask it for the page.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">ADDR=$(kubectl -n scores get gateway scores-gateway -o jsonpath='{.status.addresses[0].value}')
+curl -s -o /dev/null -w '%{http_code}\n' "http://$ADDR/"
+curl -s "http://$ADDR/api/games" \
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d['finals']), 'finals', len(d['upcoming']), 'upcoming')"
+echo "http://$ADDR/"</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>try 1: 200
+20 finals 20 upcoming</code></pre>
+      <p class="code-block__note">From the test run's own check script, which printed the attempt number and the status code.</p>
+    </figure>
+
+    <p>If the first try can't resolve the name, wait a minute and repeat. A new load balancer's DNS name takes a moment to appear. Then open the printed address in a browser. That page is your chart running on EKS, served over the public internet.</p>
+
+    <h3>Pods, node, identities</h3>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores get pods
+kubectl get nodes -L kubernetes.io/arch,node.kubernetes.io/instance-type
+kubectl -n scores get serviceaccounts</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n scores get pods
+NAME                         READY   STATUS      RESTARTS   AGE
+first-scores-scb9v           0/1     Completed   0          110s
+first-standings-jhcqd        0/1     Completed   0          118s
+scores-api-8d99bfb56-kkgtx   1/1     Running     0          3m36s
+scores-api-8d99bfb56-r4q4c   1/1     Running     0          3m36s
+$ kubectl get nodes
+NAME                  STATUS   ROLES    AGE     VERSION               ARCH    INSTANCE-TYPE
+i-0abc123def4567890   Ready    &lt;none&gt;   3m18s   v1.37.1-eks-66e2dc3   amd64   c6a.large
+$ kubectl -n scores describe sa
+NAME            AGE
+default         3m40s
+scores-api      3m37s
+scores-worker   3m37s</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24. The instance ID is a placeholder, and the column and command labels are as the test script printed them.</p>
+    </figure>
+
+    <p>Look at the ages. The node is younger than the api Pods: it exists because of them. It's <code>amd64</code>, which is why Lesson 3 built both architectures. And there are three ServiceAccounts. Two have Pod Identity associations. <code>default</code> has none. That matters in a minute.</p>
+
+    <hr class="divider">
+
+    <h2 id="ship">Optional: ship a change</h2>
+    <p>This takes five minutes. It's where you cause the immutable tag error from Lesson 3 yourself. Make any change under <code>services/worker/src/</code>. Adding a comment line at the top of <code>main.ts</code> is enough to make a different image. Then try to reuse the tag.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make images TAG=0.1.0</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>#17 ERROR: failed to push 111122223333.dkr.ecr.us-west-2.amazonaws.com/score-worker:0.1.0: unknown: The image tag '0.1.0' already exists in the 'score-worker' repository and cannot be overwritten because the tag is immutable.
+ERROR: failed to build: failed to solve: failed to push 111122223333.dkr.ecr.us-west-2.amazonaws.com/score-worker:0.1.0: unknown: The image tag '0.1.0' already exists in the 'score-worker' repository and cannot be overwritten because the tag is immutable.
+make: *** [images] Error 1</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <p>The tag is taken and can't be reused. Use the next one, then deploy again.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make images TAG=0.1.1
+make deploy ENV=staging
+helm history scores -n scores
+kubectl -n scores get deploy scores-api -o jsonpath='{..image}'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>STATUS: deployed
+REVISION: 2
+$ helm history scores -n scores
+REVISION	UPDATED                 	STATUS    	CHART              	APP VERSION	DESCRIPTION     
+1       	Thu Dec 24 12:34:09 2026	superseded	score-tracker-0.1.0	0.1.0      	Install complete
+2       	Thu Dec 24 12:38:40 2026	deployed  	score-tracker-0.1.0	0.1.0      	Upgrade complete
+$ kubectl -n scores get deploy scores-api -o jsonpath={..image}
+111122223333.dkr.ecr.us-west-2.amazonaws.com/score-api@sha256:df5ee5a11b951f9eb7aef3df6ae3b15e530a9834c1f1d26a9870f79f0a476c96</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24. The upgrade took 7 seconds.</p>
+    </figure>
+
+    <p>The release is at revision 2, and the Deployment runs an image named by digest, with no tag. If the new revision were bad, <code>helm rollback scores 1 -n scores --wait</code> would put the first one back, exactly as it did on kind in Module 3.</p>
+
+    <h2 id="lab">Lab: a forbidden AWS call from a Pod</h2>
+    <p>This is the module's break-and-fix lab. You'll cause two failures that people often mix up. Both look like "my Pod can't call AWS". They have different causes and different fixes.</p>
+
+    <h3>Break 1: the right identity, the wrong permission</h3>
+    <p>Start two throwaway Pods with <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_run/"><code>kubectl run</code></a>, from the official <a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html">AWS CLI image</a>. One runs as the api's ServiceAccount, one as the worker's. Both try to publish to the finals topic.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">TOPIC=$(terraform -chdir=infra/envs/staging output -raw finals_topic_arn)
+for sa in scores-api scores-worker; do
+  kubectl -n scores run "aws-$sa" --image=public.ecr.aws/aws-cli/aws-cli:latest --restart=Never \
+    --overrides="{\"spec\":{\"serviceAccountName\":\"$sa\"}}" \
+    -- sns publish --region us-west-2 --topic-arn "$TOPIC" --message "sent as $sa"
+done
+kubectl -n scores get pods aws-scores-api aws-scores-worker --watch</code></pre>
+      <p class="code-block__note">The capture file shortened this command line. This is the full form of what the test run did.</p>
+    </figure>
+
+    <p>Wait until one shows <code>Error</code> and the other <code>Completed</code>, then press <span class="kbd">Ctrl</span> + <span class="kbd">C</span> and read both logs.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores logs aws-scores-api
+kubectl -n scores logs aws-scores-worker</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>--- logs aws-scores-api
+
+aws: [ERROR]: An error occurred (AuthorizationError) when calling the Publish operation: User: arn:aws:sts::111122223333:assumed-role/scores-staging-api/eks-scores-sta-aws-scores-00000000-0000-0000-0000-000000000000 is not authorized to perform: SNS:Publish on resource: arn:aws:sns:us-west-2:111122223333:scores-staging-finals because no identity-based policy allows the SNS:Publish action
+--- logs aws-scores-worker
+{
+    "MessageId": "00000000-0000-0000-0000-000000000000"
+}</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24. The account ID, session ID, and message ID are placeholders.</p>
+    </figure>
+
+    <p><strong>Diagnose.</strong> The message names who made the call: <code>assumed-role/scores-staging-api</code>. So the Pod has an identity, and it's the api's. It names the action, <code>SNS:Publish</code>, and the reason: no identity-based policy allows it. In IAM, <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html">a request that no policy allows is denied</a>. Confirm from the AWS side.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">aws iam get-role-policy --role-name scores-staging-api --policy-name app \
+  --query 'PolicyDocument.Statement[].Action'</code></pre>
+    </figure>
+
+    <p>You'll see one action, <code>secretsmanager:GetSecretValue</code>. Output isn't shown because it wasn't captured.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ The fix</span>
+      <p>Nothing is broken, so don't "fix" it by widening the api's policy. The api has no business publishing. The right change is on the caller's side: work that publishes belongs in a Pod that runs as <code>scores-worker</code>. A denial that names the role you expected is least privilege doing its job.</p>
+    </aside>
+
+    <h3>Break 2: no identity at all</h3>
+    <p>Now run the real worker under the wrong ServiceAccount. This takes the scores CronJob's template, swaps <code>scores-worker</code> for <code>default</code>, and runs it as a Job.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores create job no-identity --from=cronjob/scores-scores --dry-run=client -o yaml \
+  | sed 's/: scores-worker$/: default/' \
+  | kubectl apply -f -
+kubectl -n scores wait --for=condition=Failed --timeout=300s job/no-identity
+kubectl -n scores logs job/no-identity</code></pre>
+      <p class="code-block__note">The capture file recorded the result of this step and not the command. This is one way to produce it.</p>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>job.batch/no-identity created
+job.batch/no-identity condition met
+$ kubectl -n scores logs job/no-identity
+Region is missing</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <p><strong>Diagnose.</strong> Compare this with Break 1. There's no role name in the message. There's no "not authorized". The SDK didn't get as far as asking permission. It couldn't even work out which Region to call.</p>
+    <p>In this chart nothing sets a Region for the app. In the test run, Pods with an association ran fine without one, and the Pod without an association failed like this. So read <code>Region is missing</code> here as "nothing was injected into this Pod". Check that directly.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores get pods -l job-name=no-identity \
+  -o jsonpath='{.items[0].spec.serviceAccountName}{"\n"}{.items[0].spec.containers[0].env[*].name}{"\n"}'
+kubectl -n scores get pods -l app.kubernetes.io/name=api \
+  -o jsonpath='{.items[0].spec.serviceAccountName}{"\n"}{.items[0].spec.containers[0].env[*].name}{"\n"}'</code></pre>
+    </figure>
+
+    <p>Output for these wasn't captured. The first Pod runs as <code>default</code> and has no variable starting with <code>AWS_CONTAINER</code>. The api Pod runs as <code>scores-api</code> and has two, which is <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">how Pod Identity hands credentials to the SDK</a>. In the test run the api container's environment included these, with the values cut short:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, values truncated</span>
+      </header>
+      <pre><code>PGSSLMODE=require
+AWS_CONTAINER_CREDENTIALS_FULL_URI=…/credentials
+PGHOST=…mazonaws.com
+AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE=…entity-token</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <p>Then confirm the cause on the AWS side: <code>aws eks list-pod-identity-associations --cluster-name scores-staging --region us-west-2</code> lists <code>scores-api</code> and <code>scores-worker</code>. There's no entry for <code>default</code>.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ The fix</span>
+      <p>Run the workload under a ServiceAccount that has an association. Your chart already does: the CronJob's template says <code>scores-worker</code>. If you ever see this on a real workload, check the Pod's <code>serviceAccountName</code> against the association's namespace and name, character by character. That's the first-draft bug from Lesson 5.</p>
+    </aside>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>You've seen both of these. Break 1 is a task whose <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">task role</a> lacks a permission: the error names the role. Break 2 is a task definition with no task role at all: the SDK finds no credentials. The Kubernetes difference is where the link lives. In ECS the role is a field on the task definition. Here it's an association that matches a ServiceAccount by name, so a typo gives you Break 2.</p>
+    </aside>
+
+    <h3>Telling them apart</h3>
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>The log says</th><th>It means</th><th>Look at</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="The log says"><code>AuthorizationError</code> or access denied, naming <code>assumed-role/&lt;role&gt;</code></td>
+            <td data-label="It means">Identity works. The role's policy doesn't allow the action on that resource</td>
+            <td data-label="Look at">The role's policy, and whether this workload should be making the call</td>
+          </tr>
+          <tr>
+            <td data-label="The log says"><code>Region is missing</code>, or the SDK can't find credentials. No role is named</td>
+            <td data-label="It means">No identity was injected into the Pod</td>
+            <td data-label="Look at">The Pod's <code>serviceAccountName</code>, its environment, and the associations</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Clean up the lab before you go on.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores delete pod aws-scores-api aws-scores-worker
+kubectl -n scores delete job no-identity</code></pre>
+    </figure>
+
+    <hr class="divider">
+
+    <h2 id="teardown">The one teardown procedure</h2>
+    <p>You've run <code>make down</code> before, on half-built environments. Now it has real work to do, and the order matters. Before you read the answer, put the steps in order yourself.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="td-title">
+      <p class="tool-frame__title">
+        <span id="td-title">Put the teardown in order</span>
+        <span class="tag">Select the next step</span>
+      </p>
+      <div class="btn-row" id="td-choices" role="group" aria-label="Teardown steps">
+        <button class="btn" type="button" data-step="3">terraform destroy</button>
+        <button class="btn" type="button" data-step="1">Delete any Gateways and wait for their load balancers</button>
+        <button class="btn" type="button" data-step="4">Check AWS for leftovers</button>
+        <button class="btn" type="button" data-step="0">Uninstall the Helm release</button>
+        <button class="btn" type="button" data-step="2">Delete the cluster-setup objects</button>
+      </div>
+      <p class="tool-frame__status" id="td-msg" role="status" aria-live="polite"></p>
+      <ol id="td-done" aria-label="Steps in order so far"></ol>
+      <div class="btn-row">
+        <button class="btn btn--ghost" type="button" id="td-reset">Start over</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Here's the target you wrote in Lesson 2, which does the first four.</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (already there)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile"># Order matters: the load balancer belongs to the Gateway, not to Terraform.
+# It has to be gone before Terraform can delete the network under it.
+down:
+	-$(MAKE) kubeconfig
+	-helm uninstall "$$($(TF_ENV) output -raw release_name)" -n "$$($(TF_ENV) output -raw app_namespace)" --wait --timeout 10m
+	-kubectl delete gateway --all --all-namespaces --wait --timeout=10m
+	-kubectl delete -f $(SETUP)/ --ignore-not-found
+	$(TF_ENV) destroy -input=false -auto-approve -var region=$(REGION)
+	rm -f $(OUT)/$(ENV).kubeconfig $(OUT)/values-$(ENV).yaml</code></pre>
+    </figure>
+
+    <ol>
+      <li><strong>Helm release.</strong> <a href="https://helm.sh/docs/helm/helm_uninstall/"><code>helm uninstall --wait</code></a> removes everything the chart created, including the Gateway and the route.</li>
+      <li><strong>Gateways and load balancers.</strong> Deleting every remaining Gateway, and waiting, covers Gateways that Helm didn't own. AWS says Auto Mode <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">deletes the associated load balancer</a> when the Gateway goes.</li>
+      <li><strong>Cluster setup.</strong> The GatewayClass and its configuration.</li>
+      <li><strong><a href="https://developer.hashicorp.com/terraform/cli/commands/destroy">terraform destroy</a>.</strong> Cluster, database, roles, topic, network.</li>
+      <li><strong>Inventory check.</strong> You, with the checklist below.</li>
+    </ol>
+    <p>The reason for the order is the comment above the target. The load balancer was created by a controller in the cluster because a Gateway existed. It isn't in Terraform's state. It does sit in the VPC's subnets. If Terraform went first, it would try to delete a network that still has something in it.</p>
+    <p>The first four lines start with <code>-</code> so that <code>down</code> also works on an environment where some of those things never got created.</p>
+
+    <h3>Tear down now or keep it running</h3>
+    <ul>
+      <li><strong>Tear it down now.</strong> This is the default. Module 5's first lesson runs on your kind cluster and doesn't need staging. You can rebuild in two commands: <code>make up ENV=staging</code>, then <code>make deploy ENV=staging</code>.</li>
+      <li><strong>Keep it</strong> only if you're about to repeat part of this lesson today. It bills for every hour it's up.</li>
+    </ul>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make down ENV=staging</code></pre>
+    </figure>
+
+    <p>In the test run this took 4 minutes 34 seconds and destroyed 65 resources.</p>
+
+    <h2 id="leftovers">The leftover checklist</h2>
+    <p>A destroy that exits cleanly is good evidence, but it only covers what Terraform created. Things made by controllers, or kept by a service on purpose, are where surprise charges come from. Check after every teardown. Each of these should come back empty, or without anything named <code>scores-staging</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · all in us-west-2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">export AWS_REGION=us-west-2
+aws eks list-clusters --query clusters
+aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName'
+aws elbv2 describe-target-groups --query 'TargetGroups[].TargetGroupName'
+aws ec2 describe-vpcs --filters Name=tag:Name,Values=scores-staging --query 'Vpcs[].VpcId'
+aws ec2 describe-addresses --query 'Addresses[].PublicIp'
+aws ec2 describe-volumes --filters Name=status,Values=available --query 'Volumes[].VolumeId'
+aws logs describe-log-groups --log-group-name-prefix /aws/eks/scores-staging --query 'logGroups[].logGroupName'
+aws rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier'
+aws rds describe-db-snapshots --query 'DBSnapshots[].DBSnapshotIdentifier'
+aws rds describe-db-instance-automated-backups --query 'DBInstanceAutomatedBackups[].DBInstanceIdentifier'
+aws secretsmanager list-secrets --query 'SecretList[].Name'
+aws iam list-roles --query "Roles[?starts_with(RoleName, 'scores-staging')].RoleName"
+aws sns list-topics --query 'Topics[].TopicArn'</code></pre>
+    </figure>
+
+    <p>Output isn't shown, because the test run's inventory check wasn't saved. The table says what to expect and why. The only leftover recorded from the test run is the RDS one.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>What</th><th>Why it can linger</th><th>What to expect</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="What">Load balancers, target groups</td>
+            <td data-label="Why it can linger">Made by the Gateway controller, outside Terraform</td>
+            <td data-label="What to expect">Gone, if the Gateway was deleted before the cluster</td>
+          </tr>
+          <tr>
+            <td data-label="What">Security groups, network interfaces</td>
+            <td data-label="Why it can linger">Made for load balancers and nodes</td>
+            <td data-label="What to expect">They live inside the VPC. If the VPC is gone, so are they</td>
+          </tr>
+          <tr>
+            <td data-label="What">Elastic IPs</td>
+            <td data-label="Why it can linger">The NAT gateway had one</td>
+            <td data-label="What to expect">Gone</td>
+          </tr>
+          <tr>
+            <td data-label="What">EBS volumes</td>
+            <td data-label="Why it can linger">A PersistentVolume can outlive its cluster</td>
+            <td data-label="What to expect">None. This environment never created one</td>
+          </tr>
+          <tr>
+            <td data-label="What">Log groups</td>
+            <td data-label="Why it can linger">Control plane logs</td>
+            <td data-label="What to expect">Gone. Terraform owns the group</td>
+          </tr>
+          <tr>
+            <td data-label="What">RDS snapshots and automated backups</td>
+            <td data-label="Why it can linger">RDS can <a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html">keep backups after an instance is deleted</a>, and they're billed</td>
+            <td data-label="What to expect">In the test run one automated snapshot was still listed just after destroy, and was gone shortly after. Check again in a few minutes</td>
+          </tr>
+          <tr>
+            <td data-label="What">Secrets</td>
+            <td data-label="Why it can linger">The database password</td>
+            <td data-label="What to expect">Gone. RDS <a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html">deletes the secret it manages</a> with the instance</td>
+          </tr>
+          <tr>
+            <td data-label="What">IAM roles, SNS topic</td>
+            <td data-label="Why it can linger">Free, but clutter</td>
+            <td data-label="What to expect">Gone</td>
+          </tr>
+          <tr>
+            <td data-label="What">ECR images, the S3 state bucket</td>
+            <td data-label="Why it can linger">On purpose. They belong to bootstrap</td>
+            <td data-label="What to expect">Still there. Removed only by <code>make destroy-bootstrap</code>, which took 9 seconds in the test run</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>One thing not to rely on: the EC2 instance list. AWS notes that <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">instances managed by Auto Mode are hidden by default</a> from EC2 console views and list operations. An empty <code>aws eks list-clusters</code> is the better sign that no managed nodes remain.</p>
+
+    <h2 id="interview">Interview questions for this module</h2>
+    <p>Answer each one out loud before you open it. These are the questions the seven lessons were built around.</p>
+
+    <details>
+      <summary>Where does your Terraform state live, and how is it locked?</summary>
+      <p>In a versioned, encrypted, private S3 bucket, one key per environment. It's locked with the S3 backend's <code>use_lockfile</code>. DynamoDB locking is the older way and is deprecated. A small bootstrap folder with local state creates the bucket.</p>
+    </details>
+    <details>
+      <summary>What does EKS Auto Mode manage, and what's still yours?</summary>
+      <p>AWS runs node provisioning and scaling, the storage driver, load balancing, and the Pod Identity agent. Workloads, requests and limits, IAM roles for Pods, subnet tags, and the Kubernetes version are yours. The cost is a per-instance fee and no access to nodes.</p>
+    </details>
+    <details>
+      <summary>How do people get access to the cluster?</summary>
+      <p>Through access entries: an IAM principal is given an AWS-maintained access policy or mapped to a Kubernetes group. Older clusters used the <code>aws-auth</code> ConfigMap, which is deprecated.</p>
+    </details>
+    <details>
+      <summary>How does a Pod get AWS permissions?</summary>
+      <p>Pod Identity. A role trusts <code>pods.eks.amazonaws.com</code>, and an association ties it to a ServiceAccount in a namespace. Pods using that ServiceAccount get temporary credentials for that role. It's the ECS task role idea. IRSA is the older mechanism, using an OIDC provider and an annotation.</p>
+    </details>
+    <details>
+      <summary>Where is the database password?</summary>
+      <p>In Secrets Manager, created and rotated by RDS. Terraform, the values file, and the cluster only ever hold its ARN. The Pod fetches it at start with its own role.</p>
+    </details>
+    <details>
+      <summary>How does traffic reach a Pod?</summary>
+      <p>A Gateway of a class whose controller is AWS's becomes an Application Load Balancer in the public subnets. An HTTPRoute sends requests to a Service, which selects ready Pods. Older clusters do it with Ingress and the AWS Load Balancer Controller.</p>
+    </details>
+    <details>
+      <summary>Why deploy by digest when the tags are immutable?</summary>
+      <p>An immutable tag stops a version being overwritten in the registry. A digest is the content itself, so the exact image tested in staging is what prod runs. Promotion moves a digest, never rebuilds.</p>
+    </details>
+    <details>
+      <summary>Your <code>terraform destroy</code> hangs on the VPC. Why?</summary>
+      <p>Usually something Terraform didn't create is still in it, most often a load balancer made by a controller in the cluster. Delete the Gateways or Ingresses first, wait for the load balancers to go, then destroy.</p>
+    </details>
+    <details>
+      <summary>What isn't production-grade here, and what would you change?</summary>
+      <p>One NAT gateway. A public API endpoint. Plain HTTP with no certificate or DNS name. No final database snapshot, one day of backups, no deletion protection. TLS to the database without certificate verification. The app reads a rotating password only at start. Each was a stated choice for a course environment that's destroyed daily.</p>
+    </details>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. A Pod logs <code>Region is missing</code> on its first AWS call. The same image works in another Pod. What do you check first?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>The IAM policy on the workload's role.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>The Pod's <code>serviceAccountName</code>, and whether an association exists for it in that namespace.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>The security group on the database.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. No role is named in the error, so nothing was injected. That's an identity problem, not a policy problem." data-wrong="Not quite. A policy problem produces an error that names the role. Reread the table under Telling them apart."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. Why does <code>make down</code> delete Gateways before it runs <code>terraform destroy</code>?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The load balancer was made by a controller, isn't in Terraform state, and sits in subnets Terraform needs to delete.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Terraform refuses to run while a Helm release exists.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Gateways hold a lock on the Terraform state.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Whatever the cluster created in AWS has to be removed through the cluster, first." data-wrong="Not quite. Terraform knows nothing about Helm or Gateways. Think about what's sitting in the public subnets."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. Why is the values file for staging generated at deploy time and kept out of git?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Helm can't read values files that are committed.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>It contains the database password.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>It holds the account ID, the database endpoint, and ARNs, and all of it can be rebuilt from Terraform outputs.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Nothing secret, but account-specific, and derived. The committed example shows its shape." data-wrong="Not quite. The password never reaches a values file. Look at what the printf in the deploy target writes."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"A Pod in your cluster can't call an AWS service. Walk me through how you'd debug it." Answer in under two minutes, without notes. Cover both failures from the lab. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li><code>make deploy</code> builds a values file from Terraform outputs and image digests, then runs <code>helm upgrade --install</code>. Nothing account-specific is committed.</li>
+      <li>Auto Mode starts a node when Pods need one. The first install took about 2 minutes in the test run.</li>
+      <li>An AWS error that names a role is a policy question. An error with no role, such as <code>Region is missing</code>, means no identity was injected.</li>
+      <li>A correct denial isn't a bug. Move the work to the workload that should do it.</li>
+      <li>Teardown order: Helm release, Gateways and load balancers, cluster setup, <code>terraform destroy</code>, then check for leftovers.</li>
+      <li>After destroy, look for RDS backups in particular, and expect ECR and the state bucket to remain.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m4-l7" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (13)</summary>
+      <ul>
+        <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. Helm Authors, helm.sh. <code>--install</code> and <code>--wait</code>.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_uninstall/">helm uninstall</a>. Helm Authors, helm.sh.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/">kubectl create job</a>. The Kubernetes Authors, kubernetes.io. Jobs from a CronJob.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_run/">kubectl run</a>. The Kubernetes Authors, kubernetes.io. <code>--overrides</code>.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. Nodes for unschedulable Pods, and hidden managed instances.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">Configure the Kubernetes Gateway API in EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. Load balancer deleted with its Gateway.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">Understand how EKS Pod Identity works</a>. Amazon Web Services, Amazon EKS User Guide. The injected variables.</li>
+        <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html">Policy evaluation logic</a>. Amazon Web Services, IAM User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html">Password management with Amazon RDS and AWS Secrets Manager</a>. Amazon Web Services, Amazon RDS User Guide. Secret deleted with the instance.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">Amazon ECS task IAM role</a>. Amazon Web Services, Amazon ECS Developer Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html">Deleting a DB instance</a>. Amazon Web Services, Amazon RDS User Guide. Retained backups and billing.</li>
+        <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html">Running the official Amazon ECR Public or Docker images for the AWS CLI</a>. Amazon Web Services, AWS CLI User Guide.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/cli/commands/destroy">terraform destroy</a>. HashiCorp, Terraform CLI documentation.</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-04-eks/lesson-06-gateway-load-balancer.html">← A Gateway on a load balancer</a>
+      <a class="btn" href="../module-05-team-ready/lesson-01-namespaces-rbac.html">Namespaces and RBAC for a team →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-makefile.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var WHY = [
+    "",
+    "The chart owns the main Gateway. Uninstall the release first, and this step only has stragglers to catch.",
+    "The class is still in use while a Gateway refers to it. Remove the Gateways first.",
+    "Terraform doesn't know about the load balancer the Gateway created, and it can't delete the network under it. The cluster has to clean up its own AWS resources first.",
+    "There's nothing to check until everything else has been removed."
+  ];
+  var LABELS = [
+    "Uninstall the Helm release",
+    "Delete any Gateways and wait for their load balancers",
+    "Delete the cluster-setup objects",
+    "terraform destroy",
+    "Check AWS for leftovers"
+  ];
+  var next = 0;
+  var msg = document.getElementById("td-msg");
+  var done = document.getElementById("td-done");
+  var btns = document.querySelectorAll("#td-choices button");
+
+  function reset() {
+    next = 0;
+    done.textContent = "";
+    btns.forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
+    msg.textContent = "Which step comes first?";
+  }
+
+  btns.forEach(function (b) {
+    b.addEventListener("click", function () {
+      var step = Number(b.getAttribute("data-step"));
+      if (step < next) { msg.textContent = "✓ Already placed: " + LABELS[step] + "."; return; }
+      if (step !== next) { msg.textContent = "✕ Not yet. " + WHY[step]; return; }
+      b.setAttribute("aria-pressed", "true");
+      var li = document.createElement("li");
+      li.textContent = LABELS[step];
+      done.appendChild(li);
+      next++;
+      msg.textContent = next === LABELS.length
+        ? "✓ That's the order make down uses, plus the check you do yourself."
+        : "✓ Right. What's next?";
+    });
+  });
+  document.getElementById("td-reset").addEventListener("click", reset);
+  reset();
+
+  /* One button per choice; the matching panel is shown and the rest hidden. */
+  document.querySelectorAll("[data-pick]").forEach(function (root) {
+    var btns = root.querySelectorAll("button[data-key]");
+    var panels = root.querySelectorAll("[data-panel]");
+    function show(key) {
+      btns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-key") === key ? "true" : "false"); });
+      panels.forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== key; });
+    }
+    btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-key")); }); });
+    show(btns[0].getAttribute("data-key"));
+  });
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

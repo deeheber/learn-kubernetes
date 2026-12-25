@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Values per environment · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 3 · Helm</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 2</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 3 · Lesson 2</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Values per environment</h1>
+    <p>The same chart has to run on your laptop with Postgres in the cluster, and on EKS with RDS, a pinned image, and a different load balancer. This lesson designs the inputs that make that possible, and the guardrails that stop a bad input early.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 1 left a chart in <code>project/chart/score-tracker/</code> that renders twelve objects with release-scoped names. Almost every setting is still written into the templates. This lesson is local again: no cluster needed until Lesson 3.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Design a <code>values.yaml</code> whose defaults work locally and whose overrides are small.</li>
+      <li>Fail a render early with <code>required</code> and <code>fail</code>, and read the error.</li>
+      <li>Switch one chart between an in-cluster database and an external one.</li>
+      <li>Explain <code>-f</code> versus <code>--set</code>, which one wins, and the comma trap.</li>
+      <li>Say why secrets are referenced by name and never placed in values.</li>
+      <li>Explain what the <code>checksum/config</code> annotation is for.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#design">Design the values file</a></li>
+        <li><a href="#image">Tag or digest: the image helper</a></li>
+        <li><a href="#database">One switch for the database</a></li>
+        <li><a href="#guardrails">Guardrails: required and fail</a></li>
+        <li><a href="#secrets">Secrets stay out of values</a></li>
+        <li><a href="#override">Overriding: -f, --set, and who wins</a></li>
+        <li><a href="#checksum">The checksum annotation</a></li>
+        <li><a href="#eks">What EKS will override</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="design">Design the values file</h2>
+    <p><code>values.yaml</code> is the chart's public interface. Whoever installs it reads this file first, so it deserves the care you'd give a construct's props. Three rules shape this one.</p>
+    <ul>
+      <li><strong>Defaults run on kind with no overrides.</strong> A bare <code>helm install</code> should work on a laptop. Each real environment then overrides only what differs.</li>
+      <li><strong>Expose what an environment changes, and nothing else.</strong> Every value is a promise to support it. Probe paths and container ports stay in the template.</li>
+      <li><strong>Group by component, and comment the non-obvious ones.</strong> Helm's guide asks for <a href="https://helm.sh/docs/chart_best_practices/values/">camelCase names and a comment on every property</a>.</li>
+    </ul>
+
+    <p>Replace your Lesson 1 <code>values.yaml</code> with the full file. It's shown in four pieces. Type each one in, then wire it into the templates before moving on.</p>
+
+    <p>One warning before you start. The four pieces depend on each other, so <code>helm lint</code> and <code>helm template</code> fail with <code>nil pointer evaluating interface {}</code> until the fourth piece is in. That's expected. Render after Piece 4.</p>
+
+    <h3>Piece 1: images and the league</h3>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · values.yaml, part 1 of 4</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml"># Defaults suit a local kind cluster. Each environment overrides a few of
+# these in its own values file.
+
+image:
+  # Defaults to the chart's appVersion.
+  tag: ""
+  api:
+    repository: score-api
+    # Set a digest to pin exactly what runs, for example "sha256:abc...".
+    # A digest wins over the tag.
+    digest: ""
+  worker:
+    repository: score-worker
+    digest: ""
+
+league:
+  name: pwhl
+  followedTeams: SEA
+  feed:
+    baseUrl: https://lscluster.hockeytech.com/feed/index.php
+    clientCode: pwhl
+    leagueId: "1"
+    # Name of an existing Secret with the feed's access key under "key".
+    # The chart never creates it, so the key stays out of values files.
+    existingSecret: feed</code></pre>
+    </figure>
+
+    <p>The <code>league</code> values feed the two ConfigMaps. In <code>templates/config.yaml</code>, each literal becomes a lookup piped through <code>quote</code>:</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/config.yaml, the league ConfigMap's data</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">data:
+  FEED_BASE_URL: {{ .Values.league.feed.baseUrl | quote }}
+  FEED_CLIENT_CODE: {{ .Values.league.feed.clientCode | quote }}
+  FEED_LEAGUE_ID: {{ .Values.league.feed.leagueId | quote }}
+  NOTIFY_MODE: {{ .Values.notify.mode | quote }}</code></pre>
+    </figure>
+
+    <p><code>quote</code> is on every line because ConfigMap data must be strings, and YAML reads <code>1</code> as a number. Quoting the output keeps <code>FEED_LEAGUE_ID</code> a string no matter how someone writes the value. In the first ConfigMap, <code>LEAGUE</code> and <code>FOLLOWED_TEAMS</code> get the same treatment from <code>.Values.league.name</code> and <code>.Values.league.followedTeams</code>.</p>
+    <p>In <code>worker.yaml</code>, the feed Secret's name becomes <code>{{ $.Values.league.feed.existingSecret }}</code>. It needs the <code>$</code> because that line sits inside the <code>range</code> loop.</p>
+
+    <h3>Piece 2: the api and the worker</h3>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · values.yaml, part 2 of 4</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">api:
+  replicas: 2
+  pageTitle: PWHL score tracker
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 192Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 60
+
+worker:
+  timeZone: America/Los_Angeles
+  scoresSchedule: "15 */4 * * *"
+  standingsSchedule: "45 7,23 * * *"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 192Mi</code></pre>
+    </figure>
+
+    <p>Wire these in:</p>
+    <ul>
+      <li><code>api.yaml</code>: <code>PAGE_TITLE</code> becomes <code>value: {{ .Values.api.pageTitle | quote }}</code>.</li>
+      <li><code>worker.yaml</code>, first line: the inline schedules become <code>{{- $jobs := dict "scores" .Values.worker.scoresSchedule "standings" .Values.worker.standingsSchedule -}}</code>.</li>
+      <li><code>worker.yaml</code>: <code>timeZone: {{ $.Values.worker.timeZone }}</code> and <code>{{- toYaml $.Values.worker.resources | nindent 16 }}</code>.</li>
+    </ul>
+    <p>The <code>autoscaling</code> block does nothing yet. You'll write the template that reads it in Lesson 4.</p>
+
+    <h3>Piece 3: the database</h3>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · values.yaml, part 3 of 4</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">database:
+  # "internal" runs Postgres in the cluster as a StatefulSet.
+  # "external" connects to a database that already exists, such as RDS.
+  mode: internal
+  name: scores
+  user: scores
+  internal:
+    # Name of an existing Secret with the password under "password".
+    existingSecret: postgres
+    storage: 1Gi
+  external:
+    host: ""
+    port: 5432
+    # Secrets Manager secret holding the password. The Pods read it with their
+    # own AWS identity, so no password reaches the cluster.
+    secretArn: ""</code></pre>
+    </figure>
+
+    <p>In <code>postgres.yaml</code>, swap the literals for <code>.Values.database.name</code>, <code>.Values.database.user</code>, <code>.Values.database.internal.existingSecret</code>, and <code>.Values.database.internal.storage</code>. The readiness probe's command list needs the name and user too, each piped through <code>quote</code>. The <code>mode</code> switch gets its own section below.</p>
+
+    <h3>Piece 4: alerts and the Gateway</h3>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · values.yaml, part 4 of 4</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">notify:
+  # "log" writes alerts to the worker's log. "sns" publishes them to a topic.
+  mode: log
+  snsTopicArn: ""
+
+gateway:
+  enabled: true
+  # cloud-provider-kind locally. On EKS Auto Mode, the class from cluster-setup.
+  className: cloud-provider-kind</code></pre>
+    </figure>
+
+    <p>In <code>gateway.yaml</code>, the class becomes <code>gatewayClassName: {{ .Values.gateway.className }}</code>. Then wrap the whole file in <a href="https://helm.sh/docs/chart_template_guide/control_structures/"><code>{{- if .Values.gateway.enabled }}</code> and <code>{{- end }}</code></a>, so an install that doesn't want a Gateway renders none. The first lines of the file end up like this:</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/gateway.yaml, the top</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- if .Values.gateway.enabled }}
+{{- $name := include "st.name" (dict "root" . "part" "gateway") -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $name }}</code></pre>
+    </figure>
+
+    <p>Render now. With the defaults, the output should be the same twelve objects as at the end of Lesson 1.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In CDK terms</span>
+      <p>You've done this with a per-environment config object, or with <a href="https://docs.aws.amazon.com/cdk/v2/guide/context.html">context values</a>, passed into a stack as props. <code>values.yaml</code> is the default props, and a per-environment values file is the override object.</p>
+      <p>The difference is that CDK resolves those at synth time in a typed language. Helm merges YAML and substitutes text, so a typo in a key is silently ignored unless the template checks for it. The guardrails below are that check.</p>
+    </aside>
+
+    <h2 id="image">Tag or digest: the image helper</h2>
+    <p>An image reference can end in a tag (<code>score-api:0.1.0</code>) or a digest (<code>score-api@sha256:...</code>). The Kubernetes docs spell out the difference: <a href="https://kubernetes.io/docs/concepts/containers/images/">tags can be moved to point at a different image, and digests can't</a>. A digest is a hash of the image content.</p>
+    <p>Locally a tag is fine. On EKS you'll deploy by digest, so what runs in staging is byte-for-byte what gets promoted. One helper handles both. Add it to <code>_helpers.tpl</code>, above the security helpers.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">go template · templates/_helpers.tpl</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- define "st.image" -}}
+{{- if .image.digest -}}
+{{ .image.repository }}@{{ .image.digest }}
+{{- else -}}
+{{ .image.repository }}:{{ .root.Values.image.tag | default .root.Chart.AppVersion }}
+{{- end -}}
+{{- end -}}</code></pre>
+    </figure>
+
+    <p>If a digest is set, use it. Otherwise use the tag, and if the tag is empty, <a href="https://helm.sh/docs/chart_template_guide/function_list/"><code>default</code></a> falls back to <code>appVersion</code> from <code>Chart.yaml</code>. That's the job <code>appVersion</code> was given in Lesson 1.</p>
+    <p>Call it from both workloads:</p>
+    <ul>
+      <li><code>api.yaml</code>: <code>image: {{ include "st.image" (dict "root" . "image" .Values.image.api) }}</code></li>
+      <li><code>worker.yaml</code>: <code>image: {{ include "st.image" (dict "root" $ "image" $.Values.image.worker) }}</code></li>
+    </ul>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · three renders</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm template scores score-tracker | grep 'image:'
+helm template scores score-tracker --set image.tag=0.2.0 | grep 'image:'
+helm template scores score-tracker --set image.tag=0.2.0 \
+  --set image.api.digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef | grep 'image:'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · the api line from each render</span>
+      </header>
+      <pre><code>          image: score-api:0.1.0
+          image: score-api:0.2.0
+          image: score-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef</code></pre>
+      <p class="code-block__note">Real output, Helm 4.3.3. The digest is a made-up one, there only to show the helper's third branch. In the third render the worker still showed <code>score-worker:0.2.0</code>, because only the api's digest was set.</p>
+    </figure>
+
+    <h2 id="database">One switch for the database</h2>
+    <p>Locally, Postgres runs in the cluster. On EKS it's RDS, and the password lives in Secrets Manager. That's three differences: whether the StatefulSet exists, what <code>PGHOST</code> is, and how the Pods get the password. <code>database.mode</code> drives all three.</p>
+
+    <h3>1. Render Postgres only in internal mode</h3>
+    <p>Wrap the whole of <code>postgres.yaml</code>:</p>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/postgres.yaml, first and last lines</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- if eq .Values.database.mode "internal" }}
+{{- $name := include "st.name" (dict "root" . "part" "postgres") -}}
+apiVersion: v1
+kind: Service
+# ... the Service and StatefulSet, unchanged ...
+{{- end }}</code></pre>
+    </figure>
+
+    <h3>2. Point PGHOST at the right place</h3>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/config.yaml, the common ConfigMap's data</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">data:
+  LEAGUE: {{ .Values.league.name | quote }}
+  FOLLOWED_TEAMS: {{ .Values.league.followedTeams | quote }}
+  PGDATABASE: {{ .Values.database.name | quote }}
+  PGUSER: {{ .Values.database.user | quote }}
+  {{- if eq .Values.database.mode "internal" }}
+  PGHOST: {{ include "st.name" (dict "root" . "part" "postgres") }}
+  PGPORT: "5432"
+  {{- else }}
+  PGHOST: {{ required "database.external.host is required when database.mode is external" .Values.database.external.host | quote }}
+  PGPORT: {{ .Values.database.external.port | quote }}
+  PGSSLMODE: require
+  {{- end }}</code></pre>
+    </figure>
+
+    <p>Internal mode uses the release-scoped Service name. External mode uses the host you pass in and turns on TLS. Ignore <code>required</code> for one more minute.</p>
+
+    <h3>3. Hand over the credential the right way</h3>
+    <p>Both the api and the worker need the database credential, so this is a helper too. Add it to <code>_helpers.tpl</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">go template · templates/_helpers.tpl</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{/* The database password: a Kubernetes Secret in internal mode, an ARN to look up in external mode. */}}
+{{- define "st.dbCredentialEnv" -}}
+{{- if eq .Values.database.mode "internal" -}}
+- name: PGPASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.database.internal.existingSecret }}
+      key: password
+{{- else if eq .Values.database.mode "external" -}}
+- name: DB_SECRET_ARN
+  value: {{ required "database.external.secretArn is required when database.mode is external" .Values.database.external.secretArn | quote }}
+{{- else -}}
+{{- fail (printf "database.mode must be internal or external, got %q" .Values.database.mode) -}}
+{{- end -}}
+{{- end -}}</code></pre>
+    </figure>
+
+    <p>In internal mode the container gets <code>PGPASSWORD</code> from a Kubernetes Secret. In external mode it gets only an ARN, and the app fetches the password from Secrets Manager itself at startup. Module 4 builds the AWS side of that.</p>
+    <p>Replace the <code>PGPASSWORD</code> entry in each workload's <code>env</code> list with one line: <code>{{- include "st.dbCredentialEnv" . | nindent 12 }}</code> in <code>api.yaml</code>, and <code>{{- include "st.dbCredentialEnv" $ | nindent 16 }}</code> in <code>worker.yaml</code>.</p>
+
+    <h2 id="guardrails">Guardrails: required and fail</h2>
+    <p>External mode with no host is a broken install. The question is when you find out. Without a check, Helm renders <code>PGHOST: ""</code>, the install succeeds, and you learn about it from a Pod that can't connect. Two template functions move that discovery to render time.</p>
+    <ul>
+      <li><a href="https://helm.sh/docs/chart_template_guide/function_list/"><code>required "message" value</code></a> stops the render with your message when the value is empty or missing.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/function_list/"><code>fail "message"</code></a> stops the render unconditionally. You put it behind an <code>if</code>.</li>
+    </ul>
+
+    <p>You've already typed two <code>required</code> calls and one <code>fail</code>, and a third <code>required</code> is coming with the SNS topic. Add the last checks at the very top of <code>config.yaml</code>, above the first <code>apiVersion</code>, to reject a mode that isn't one of the known words.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/config.yaml, the top</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- if not (has .Values.database.mode (list "internal" "external")) -}}
+{{- fail (printf "database.mode must be internal or external, got %q" .Values.database.mode) -}}
+{{- end -}}
+{{- if not (has .Values.notify.mode (list "log" "sns")) -}}
+{{- fail (printf "notify.mode must be log or sns, got %q" .Values.notify.mode) -}}
+{{- end -}}</code></pre>
+    </figure>
+
+    <p>And at the bottom of the league ConfigMap, the topic is required only when alerts go to SNS:</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/config.yaml, end of the league ConfigMap</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">  {{- if eq .Values.notify.mode "sns" }}
+  SNS_TOPIC_ARN: {{ required "notify.snsTopicArn is required when notify.mode is sns" .Values.notify.snsTopicArn | quote }}
+  {{- end }}</code></pre>
+    </figure>
+
+    <h3>Trip every one of them</h3>
+    <p>A guardrail you haven't seen fire is a guess. Run these four.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm template scores score-tracker --set database.mode=external
+helm template scores score-tracker --set database.mode=external --set database.external.secretArn=x
+helm template scores score-tracker --set database.mode=sqlite
+helm template scores score-tracker --set notify.mode=sns</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · one error per command</span>
+      </header>
+      <pre><code>Error: execution error at (score-tracker/templates/worker.yaml:45:20): database.external.secretArn is required when database.mode is external
+
+Error: execution error at (score-tracker/templates/config.yaml:22:13): database.external.host is required when database.mode is external
+
+Error: execution error at (score-tracker/templates/worker.yaml:45:20): database.mode must be internal or external, got "sqlite"
+
+Error: execution error at (score-tracker/templates/config.yaml:39:20): notify.snsTopicArn is required when notify.mode is sns</code></pre>
+      <p class="code-block__note">Real output, Helm 4.3.3. Each error was followed by a line suggesting <code>--debug</code>, trimmed here. Your line numbers can differ by a line or two, depending on the comments you kept. The file and the message should match.</p>
+    </figure>
+
+    <p>Read the shape: the file, the line and column where the function was called, then your message. Write the message for the person who'll hit it. Name the value and say when it's needed.</p>
+    <p>The render also stops at the first failure. Fixing the ARN revealed the missing host. That's normal. Fix and rerun.</p>
+    <p>Two of your guards didn't get a turn. The third command hit the helper's <code>fail</code> in <code>worker.yaml</code> before the check at the top of <code>config.yaml</code> could run, and nothing tried a bad <code>notify.mode</code>. Run <code>helm template scores score-tracker --set notify.mode=email</code> to see that one. On the tested chart it answered <code>notify.mode must be log or sns, got "email"</code>.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ helm lint didn't catch these</span>
+      <p>On the test run, <code>helm lint score-tracker --set database.mode=external</code> printed warnings that read <code>missing required values</code> and still ended with <code>1 chart(s) linted, 0 chart(s) failed</code>. With <code>database.mode=sqlite</code> it logged the guard's message at <code>INFO</code> level and still ended with <code>0 chart(s) failed</code>.</p>
+      <p>So don't rely on lint to test your guardrails. Render each environment's values file with <code>helm template</code> and check the exit code. That's what a CI job should run.</p>
+    </aside>
+
+    <h2 id="secrets">Secrets stay out of values</h2>
+    <p>The chart takes the <em>name</em> of a Secret (<code>existingSecret</code>) and never the secret itself. There is no <code>database.password</code> value, on purpose. Three reasons.</p>
+    <ul>
+      <li><strong>Values files get committed.</strong> A password in <code>values-staging.yaml</code> is a password in Git history.</li>
+      <li><strong>Helm stores what you pass.</strong> The values you supply are <a href="https://helm.sh/docs/intro/using_helm/">saved with the release</a>, and <code>helm get values</code> prints them back to anyone who can read that release.</li>
+      <li><strong>Different lifecycles.</strong> You rotate a password on a different schedule from the one you deploy on. A Secret the chart doesn't own can change without a release.</li>
+    </ul>
+    <p>The cost is one manual step: the Secret has to exist before the Pods start. You did that with <code>kubectl create secret</code> in Module 2 and you'll do it again in Lesson 3. On EKS the external mode goes further, and no password enters the cluster at all.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>This is the same split as a task definition's <code>secrets</code> block. You don't put the value in the task definition. You put a <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html">reference to Secrets Manager or Parameter Store</a>, and the value is injected at runtime. <code>existingSecret</code> is that reference, pointing at a Kubernetes Secret instead of an ARN.</p>
+    </aside>
+
+    <h2 id="override">Overriding: -f, --set, and who wins</h2>
+    <p>There are two ways to override a default.</p>
+    <ul>
+      <li><code>-f file.yaml</code> (or <code>--values</code>) merges a YAML file over the defaults. You can pass several.</li>
+      <li><code>--set key=value</code> sets one value on the command line.</li>
+    </ul>
+    <p>The <a href="https://helm.sh/docs/helm/helm_upgrade/">order of precedence</a>: chart defaults lose to <code>-f</code> files, the right-most <code>-f</code> file wins among files, and <code>--set</code> <a href="https://helm.sh/docs/intro/using_helm/">beats every file</a>. Try the combinations.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="prec-title">
+      <p class="tool-frame__title">
+        <span id="prec-title">Which value wins?</span>
+        <span class="tag">Each combination was checked against Helm 4.3.3</span>
+      </p>
+      <p>The value is <code>league.followedTeams</code>. The chart default is <code>SEA</code>. Switch on any mix of overrides.</p>
+      <div class="btn-row">
+        <label class="switch"><input type="checkbox" id="prec-f1"> <code>-f values-local.yaml</code> (SEA,BOS)</label>
+        <label class="switch"><input type="checkbox" id="prec-f2"> <code>-f values-extra.yaml</code> (TOR)</label>
+        <label class="switch"><input type="checkbox" id="prec-set"> <code>--set league.followedTeams=MIN</code></label>
+      </div>
+      <ul class="event-log" id="prec-cmd" aria-label="The command"></ul>
+      <div class="readout">
+        <span><strong id="prec-value">SEA</strong>FOLLOWED_TEAMS in the ConfigMap</span>
+        <span><strong id="prec-source">values.yaml</strong>where it came from</span>
+      </div>
+      <p class="tool-frame__status" id="prec-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Merging is per key. A file that sets only <code>league.followedTeams</code> leaves <code>league.name</code> and the whole <code>feed</code> block at their defaults. That's why override files can be tiny.</p>
+
+    <h3>The comma trap</h3>
+    <p>Follow two teams from the command line and see what happens.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm template scores score-tracker --set league.followedTeams=SEA,BOS</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error: failed parsing --set data: key "BOS" has no value</code></pre>
+      <p class="code-block__note">Real output, Helm 4.3.3.</p>
+    </figure>
+
+    <p>In <code>--set</code>, <a href="https://helm.sh/docs/intro/using_helm/">a comma separates one key=value pair from the next</a>. Helm read that as two settings: <code>league.followedTeams=SEA</code>, and a second key named <code>BOS</code> with nothing after it. You can escape the comma with a backslash, <code>--set 'league.followedTeams=SEA\,BOS'</code>, and that does render <code>"SEA,BOS"</code>.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ The fix this course uses</span>
+      <p>Put it in a file. Create <code>project/chart/values-local.yaml</code> with the two lines below, and pass it with <code>-f</code>. A file has no escaping rules to remember, it can be reviewed, and it's the same mechanism every environment will use.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · chart/values-local.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">league:
+  followedTeams: SEA,BOS</code></pre>
+    </figure>
+
+    <p>A fair rule is to use <code>--set</code> for a one-off experiment or a value a pipeline computes, such as an image digest, and files for everything a person decided.</p>
+
+    <h2 id="checksum">The checksum annotation</h2>
+    <p>There's one more problem to solve before installing. Say you change <code>followedTeams</code> and upgrade. Helm updates the ConfigMap. The api Pods keep running with the old value.</p>
+    <p>That's Kubernetes behaving as documented. The api reads its ConfigMap through <code>envFrom</code>, and ConfigMaps consumed as environment variables <a href="https://kubernetes.io/docs/concepts/configuration/configmap/">aren't updated in running Pods; they need a restart</a>. Nothing about the Deployment's Pod template changed, so the Deployment controller has no reason to roll.</p>
+    <p>Helm's docs offer <a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">a standard trick</a>: put a hash of the config into the Pod template as an annotation. Add it to <code>api.yaml</code>, under the Pod template's <code>metadata</code>, after the labels.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/api.yaml, in spec.template.metadata</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">      annotations:
+        # A changed ConfigMap doesn't restart Pods by itself. This hash changes
+        # when the config does, which rolls the Deployment.
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}</code></pre>
+    </figure>
+
+    <p>That line renders <code>config.yaml</code> to a string and hashes it. When any config value changes, the hash changes. A changed annotation is a changed Pod template, and a changed Pod template is a rollout. See it move:</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/chart</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm template scores score-tracker | grep checksum
+helm template scores score-tracker -f values-local.yaml | grep checksum</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>        checksum/config: bbea6d2d15f6983f9406c45136aba9b62330ef68a71d84610eff400140db6413
+        checksum/config: fa8b2b913ee4d3814f7ab2578c5fd7bc641e66c1ff16afeb36b103715ae06fd9</code></pre>
+      <p class="code-block__note">Real output from the finished chart. Your hashes match these only if your <code>config.yaml</code> renders byte for byte the same as the solution's.</p>
+    </figure>
+
+    <p>The CronJobs don't need this. Every run starts a fresh Pod, which reads the ConfigMap as it is at that moment.</p>
+
+    <h2 id="eks">What EKS will override</h2>
+    <p>This is everything an EKS environment changes. Save it next to the chart's other files as <code>score-tracker/values-eks.example.yaml</code>. It's an example with placeholders. In Module 4 a <code>make</code> target writes the real one from Terraform outputs.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · score-tracker/values-eks.example.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml"># What an EKS environment overrides. `make deploy ENV=staging` writes a real
+# copy of this from Terraform outputs into .generated/ (gitignored).
+image:
+  api:
+    repository: &lt;account-id&gt;.dkr.ecr.us-west-2.amazonaws.com/score-api
+    digest: sha256:&lt;digest printed by make images&gt;
+  worker:
+    repository: &lt;account-id&gt;.dkr.ecr.us-west-2.amazonaws.com/score-worker
+    digest: sha256:&lt;digest printed by make images&gt;
+
+database:
+  mode: external
+  external:
+    host: &lt;database_host output&gt;
+    secretArn: &lt;database_secret_arn output&gt;
+
+notify:
+  mode: sns
+  snsTopicArn: &lt;finals_topic_arn output&gt;
+
+gateway:
+  className: eks-auto-alb</code></pre>
+    </figure>
+
+    <p>About twenty lines, and each block maps to a decision you made in this lesson: digest over tag, external over internal, a topic instead of a log line, a different Gateway class. With that file filled in, the chart renders ten objects instead of twelve. The Postgres Service and StatefulSet are gone.</p>
+    <p>If your render disagrees with what this lesson shows, compare your files with <code>solutions/module-03-helm/chart/score-tracker/</code>. Diff one file at a time and work out why each line differs before you change yours.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. You run <code>helm upgrade ... -f a.yaml -f b.yaml --set x=3</code>. The default for <code>x</code> is 0, <code>a.yaml</code> says 1, and <code>b.yaml</code> says 2. What is <code>x</code>?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>1, because the first file listed has priority.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>3. <code>--set</code> beats files, and among files the right-most wins.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>0. Defaults can only be changed by editing <code>values.yaml</code>.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Without the --set it would have been 2, from the right-most file." data-wrong="Not quite. Try the three switches in the precedence tool again."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. Why does the chart take <code>existingSecret: postgres</code> instead of a <code>password</code> value?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Helm can't create Secret objects.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Kubernetes rejects Secrets that carry Helm's labels.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>A password in values would sit in a committed file and in the release's stored values, readable with <code>helm get values</code>.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The chart holds a reference, and the secret itself lives and rotates somewhere else." data-wrong="Not quite. Helm can create Secrets. The issue is where the value would end up being stored."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. You change a value that only affects a ConfigMap, then upgrade. What makes the api Pods restart?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The <code>checksum/config</code> annotation changes, which changes the Pod template, which triggers a rollout.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Kubernetes restarts Pods whenever a ConfigMap they reference is updated.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Helm deletes and recreates every Pod on each upgrade.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Without the annotation, the Pods would keep the old environment variables." data-wrong="Not quite. Environment variables from a ConfigMap are read once, when the container starts."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"How do you run the same chart in dev, staging, and prod without three copies of it?" Answer in under a minute, without notes. Mention defaults, per-environment files, and where secrets come from. Then compare with the recap.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li><code>values.yaml</code> is the chart's interface. Defaults should work locally, and each environment overrides a few lines.</li>
+      <li>A switch like <code>database.mode</code> can add or remove whole objects and change how a credential is delivered.</li>
+      <li><code>required</code> and <code>fail</code> turn a bad input into a render error with your message. Trip each one once. Lint won't do it for you.</li>
+      <li>Precedence: defaults, then <code>-f</code> files left to right, then <code>--set</code>. Commas split <code>--set</code> pairs, so lists and comma strings belong in a file.</li>
+      <li>The chart references Secrets by name. The value never passes through Helm.</li>
+      <li>A config hash in the Pod template makes a config-only change roll the Deployment.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m3-l2" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (9)</summary>
+      <ul>
+        <li><a href="https://helm.sh/docs/chart_best_practices/values/">Values</a>. The Helm Authors, helm.sh. Naming, structure, and documenting values.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/function_list/">Template Function List</a>. The Helm Authors, helm.sh. <code>required</code>, <code>fail</code>, <code>default</code>, <code>toYaml</code>, <code>has</code>.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/control_structures/">Flow Control</a>. The Helm Authors, helm.sh. <code>if</code>, <code>else</code>, and whitespace control.</li>
+        <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. The Helm Authors, helm.sh. <code>--values</code> and <code>--set</code>, the format and limits of <code>--set</code>, stored values.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. The Helm Authors, helm.sh. Right-most file and right-most <code>--set</code> take priority.</li>
+        <li><a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Chart Development Tips and Tricks</a>. The Helm Authors, helm.sh. Rolling a Deployment automatically with a checksum annotation.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. Environment variables from a ConfigMap need a Pod restart to change.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. Tags can move, digests are fixed.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html">Pass sensitive data to an Amazon ECS container</a>. Amazon Web Services, ECS Developer Guide. Referencing secrets from a task definition.</li>
+      </ul>
+      <p>Also linked: <a href="https://docs.aws.amazon.com/cdk/v2/guide/context.html">Context values and the AWS CDK</a> (docs.aws.amazon.com). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-01-manifests-to-chart.html">← From manifests to a chart</a>
+      <a class="btn" href="lesson-03-install-upgrade-rollback.html">Install, upgrade, rollback →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  var f1 = el("prec-f1"), f2 = el("prec-f2"), set = el("prec-set");
+
+  function render() {
+    var parts = ["helm template scores score-tracker"];
+    var value = "SEA", source = "values.yaml", why = "No overrides, so the chart default stands.";
+    if (f1.checked) {
+      parts.push("-f values-local.yaml");
+      value = "SEA,BOS"; source = "values-local.yaml"; why = "A -f file beats the chart default.";
+    }
+    if (f2.checked) {
+      parts.push("-f values-extra.yaml");
+      value = "TOR"; source = "values-extra.yaml";
+      why = f1.checked ? "Two files set the same key. The right-most one wins." : "A -f file beats the chart default.";
+    }
+    if (set.checked) {
+      parts.push("--set league.followedTeams=MIN");
+      value = "MIN"; source = "--set";
+      why = (f1.checked || f2.checked) ? "--set beats every file, wherever it sits on the command line." : "--set beats the chart default.";
+    }
+    var cmd = el("prec-cmd");
+    cmd.textContent = "";
+    var li = document.createElement("li");
+    li.textContent = parts.join(" ");
+    cmd.appendChild(li);
+    el("prec-value").textContent = value;
+    el("prec-source").textContent = source;
+    el("prec-msg").textContent = why;
+  }
+
+  [f1, f2, set].forEach(function (c) { c.addEventListener("change", render); });
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

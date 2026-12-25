@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars (gitignored). Staging usually leaves this out so a
+# final score isn't emailed twice.
+# alert_email = "you@example.com"

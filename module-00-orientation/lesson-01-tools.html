@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tools, and your uninstall list · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 0 · Orientation</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 1</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 0 · Lesson 1</span>
+      <span class="tag">30 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Tools, and your uninstall list</h1>
+    <p>Eight things go on your Mac for this course. Before you install any of them, know what each one is for and how to take it off again.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>This is the first lesson. Nothing is installed yet. By the end you'll have every tool the course uses, proof that each one runs, and a list for removing all of it.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Say what each tool is for, and pick the right one for a job.</li>
+      <li>Install everything from the repo's <code>Brewfile</code> and check the versions.</li>
+      <li>Tell <code>project/</code> from <code>solutions/</code>, and explain where your progress is saved.</li>
+      <li>Remove every tool and cluster this course put on your machine.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#course">How the course works</a></li>
+        <li><a href="#tools">What each tool is for</a></li>
+        <li><a href="#match">Which tool do I reach for?</a></li>
+        <li><a href="#install">Install from the Brewfile</a></li>
+        <li><a href="#verify">Check the versions</a></li>
+        <li><a href="#docker">Docker Desktop has to be running</a></li>
+        <li><a href="#uninstall">Your uninstall list</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="course">How the course works</h2>
+    <p>The course is a folder of web pages and one app. You read a lesson, type the commands into your own terminal, and build the app's Kubernetes setup piece by piece.</p>
+
+    <h3>Lessons</h3>
+    <p>Each lesson is one page and takes 30 to 45 minutes. It ends with a three-question check-in, one question to answer out loud, a recap, and a button that marks it complete.</p>
+
+    <h3>Your work and the reference answers</h3>
+    <p>Two folders matter, and they have different jobs.</p>
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Folder</th><th>Whose it is</th><th>What's in it</th></tr></thead>
+        <tbody>
+          <tr>
+            <td data-label="Folder"><code>project/</code></td>
+            <td data-label="Whose it is">Yours</td>
+            <td data-label="What's in it">You write the manifests in <code>project/k8s/</code>, the chart in <code>project/chart/score-tracker/</code>, and later the Terraform, Makefile, and scripts. The app code in <code>project/services/</code> is provided.</td>
+          </tr>
+          <tr>
+            <td data-label="Folder"><code>solutions/</code></td>
+            <td data-label="Whose it is">The course's</td>
+            <td data-label="What's in it">A tested answer for each module, such as <code>solutions/module-02-manifests/k8s/</code>. Lessons point to the matching file for when you're stuck.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Type the files yourself. Use a solution to compare against after you've tried, or to get past one stuck line. Copying a whole file teaches you where the file is, and not much else.</p>
+
+    <h3>Progress</h3>
+    <p>The checkboxes on the <a href="../index.html">dashboard</a> and the "Mark this lesson complete" button write to the same list. That list is saved in your browser's local storage on this machine. There's no account and nothing is sent anywhere.</p>
+    <p>Two things follow from that. A different browser, or a cleared site-data setting, starts you from zero. And the list only records what you ticked, so it's a bookmark, not a grade.</p>
+
+    <h3>Free and paid modules</h3>
+    <ul>
+      <li><strong>Modules 0 to 3 are free.</strong> Everything runs in a local cluster on your laptop. They're tagged <span class="tag tag--free">Free</span>.</li>
+      <li><strong>Modules 4 to 6 cost money.</strong> They create real AWS resources. They're tagged <span class="tag tag--paid">$ Costs money in AWS</span>.</li>
+    </ul>
+    <p>Every paid lesson opens with what it creates and what that costs, and closes with a teardown step. The dashboard has the full budget. You don't need an AWS account until Module 4.</p>
+
+    <hr class="divider">
+
+    <h2 id="tools">What each tool is for</h2>
+    <p>The repo's <code>Brewfile</code> lists everything. Here's the whole file.</p>
+
+    <figure class="code-block" data-lang="ruby">
+      <header class="code-block__header">
+        <span class="code-block__lang">Brewfile</span>
+      </header>
+      <pre><code># Everything this course installs. Install with:  brew bundle
+# Remove it all later with the list at the end of the README.
+
+tap "hashicorp/tap"
+
+brew "kubernetes-cli"        # kubectl
+brew "kind"                  # local clusters, running in Docker
+brew "cloud-provider-kind"   # load balancers and Gateway API for kind
+brew "helm"
+brew "k9s"                   # optional terminal dashboard
+
+# Modules 4 to 6 only
+brew "hashicorp/tap/terraform"
+brew "awscli"
+
+cask "docker-desktop"</code></pre>
+    </figure>
+
+    <p>Eight installs and one tap. The table says what each one does and where the course first uses it.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Tool</th><th>What it does</th><th>First used</th></tr></thead>
+        <tbody>
+          <tr>
+            <td data-label="Tool"><strong>Docker Desktop</strong></td>
+            <td data-label="What it does">Runs containers on your Mac. <a href="https://docs.docker.com/desktop/">Docker Desktop</a> is the engine underneath everything local in this course.</td>
+            <td data-label="First used">Module 0</td>
+          </tr>
+          <tr>
+            <td data-label="Tool"><strong>kind</strong></td>
+            <td data-label="What it does">Creates a Kubernetes cluster on your laptop. <a href="https://kind.sigs.k8s.io/">kind runs each cluster node as a Docker container</a>, which is why it needs Docker.</td>
+            <td data-label="First used">Module 0</td>
+          </tr>
+          <tr>
+            <td data-label="Tool"><strong>kubectl</strong></td>
+            <td data-label="What it does">The <a href="https://kubernetes.io/docs/reference/kubectl/">command line tool for talking to a cluster's control plane</a> through the Kubernetes API. Homebrew calls the package <code>kubernetes-cli</code>.</td>
+            <td data-label="First used">Module 0</td>
+          </tr>
+          <tr>
+            <td data-label="Tool"><strong>cloud-provider-kind</strong></td>
+            <td data-label="What it does">Gives a kind cluster the two things a cloud normally provides: <a href="https://github.com/kubernetes-sigs/cloud-provider-kind">load balancers and a Gateway API controller</a>. Without it, nothing outside the cluster can reach your app by address.</td>
+            <td data-label="First used">Module 0</td>
+          </tr>
+          <tr>
+            <td data-label="Tool"><strong>Helm</strong></td>
+            <td data-label="What it does">The <a href="https://helm.sh/docs/">package manager for Kubernetes</a>. A package is called a <a href="https://helm.sh/docs/topics/charts/">chart</a>, and Helm can <a href="https://helm.sh/docs/intro/using_helm/">install, upgrade, and roll back</a> each install of one. You'll turn your manifests into a chart.</td>
+            <td data-label="First used">Module 3</td>
+          </tr>
+          <tr>
+            <td data-label="Tool"><strong>k9s</strong></td>
+            <td data-label="What it does">A <a href="https://k9scli.io/">terminal UI that watches your cluster</a> and updates as things change. Optional. Every lesson works with kubectl alone.</td>
+            <td data-label="First used">Any time</td>
+          </tr>
+          <tr>
+            <td data-label="Tool"><strong>Terraform</strong></td>
+            <td data-label="What it does">An <a href="https://developer.hashicorp.com/terraform/intro">infrastructure as code tool</a>. It builds the VPC, the EKS cluster, and the database, and it's what deletes them again.</td>
+            <td data-label="First used">Module 4</td>
+          </tr>
+          <tr>
+            <td data-label="Tool"><strong>AWS CLI</strong></td>
+            <td data-label="What it does">The <a href="https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-welcome.html">command line for AWS services</a>. You already know this one.</td>
+            <td data-label="First used">Module 4</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The tap line is there for Terraform. HashiCorp's own <a href="https://developer.hashicorp.com/terraform/install">install page</a> tells Homebrew users to add <code>hashicorp/tap</code> and install from it. A <a href="https://docs.brew.sh/Taps">tap</a> is an extra package source for Homebrew, and you'll remove it at the end.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p><a href="https://kubernetes.io/docs/reference/kubectl/">kubectl</a> does for the Kubernetes API what <code>aws ecs</code> commands in the <a href="https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-welcome.html">AWS CLI</a> do for the ECS API: it's a client, and the API does the work.</p>
+      <p>kind is the new part. It puts a whole control plane on your laptop, so Modules 0 to 3 never touch an AWS account.</p>
+    </aside>
+
+    <h2 id="match">Which tool do I reach for?</h2>
+    <p>Eight situations from later in the course. Pick the tool you'd open first.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="match-title">
+      <p class="tool-frame__title">
+        <span id="match-title">Tool matcher</span>
+        <span class="tag">Drill · <span id="match-count">1 of 8</span></span>
+      </p>
+      <p id="match-scenario" aria-live="polite"></p>
+      <div class="btn-row" id="match-choices" role="group" aria-label="Tools"></div>
+      <p class="verdict" id="match-verdict" role="status" aria-live="polite"></p>
+      <p class="tool-frame__status" id="match-why"></p>
+      <div class="btn-row">
+        <button class="btn btn--primary" type="button" id="match-next">Next situation</button>
+        <button class="btn btn--ghost" type="button" id="match-reset">Start over</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>If one of those surprised you, read its row in the table again. The split that matters most: kind makes the cluster, kubectl talks to it, and Helm packages what you send.</p>
+
+    <hr class="divider">
+
+    <h2 id="install">Install from the Brewfile</h2>
+    <p>You need <a href="https://docs.brew.sh/Brew-Bundle-and-Brewfile">Homebrew</a>. Its <code>brew bundle</code> command reads a <code>Brewfile</code> and installs what's listed. Later modules also use <code>git</code>, <code>python3</code>, and <code>openssl</code>. macOS has <code>openssl</code>, and the other two come with the Xcode Command Line Tools that Homebrew itself requires, so none of them is in the <code>Brewfile</code>. Start by asking what's missing. This changes nothing.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the repo root</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">brew bundle check --verbose</code></pre>
+    </figure>
+
+    <p>Here's what it printed on a Mac where Homebrew didn't yet manage two of the entries.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>brew bundle can't satisfy your Brewfile's dependencies.
+→ Cask docker-desktop needs to be installed or updated.
+→ Formula kubernetes-cli needs to be installed or updated.
+Satisfy missing dependencies with `brew bundle install`.</code></pre>
+      <p class="code-block__note">Real output, captured 2026-12-24 with Homebrew 7.0.22. Yours lists whatever your machine is missing.</p>
+    </figure>
+
+    <p>That output is a to-do list, and nothing has failed. Now install.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the repo root</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">brew bundle</code></pre>
+    </figure>
+
+    <p>One thing to know before you press return. By default, <code>brew bundle</code> also <a href="https://docs.brew.sh/Brew-Bundle-and-Brewfile">tries to upgrade listed packages you already have</a>. If you'd like it to leave your existing versions alone, run <code>brew bundle --no-upgrade</code>.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Already have Docker Desktop?</span>
+      <p>If you installed it from docker.com, Homebrew doesn't know about it, and the check above will keep listing the cask. Keep your copy. Install the rest by name and skip the cask line:</p>
+      <p><code>brew install kubernetes-cli kind cloud-provider-kind helm k9s hashicorp/tap/terraform awscli</code></p>
+    </aside>
+
+    <h2 id="verify">Check the versions</h2>
+    <p>Run each command. You're checking two things: the tool is on your path, and it answers.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kind --version
+kubectl version --client
+helm version --short
+k9s version --short
+terraform --version
+aws --version
+docker --version</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>kind version 0.33.0
+Client Version: v1.36.1
+Kustomize Version: v5.8.1
+v4.3.3+gcd79a89
+Version              0.60.0
+Commit               04f008ac9822ce10cac1483a45e372ae75a6208d
+Date                 n/a
+Terraform v1.17.3
+on darwin_arm64
+aws-cli/2.44.8 Python/3.15.3 Darwin/25.6.0 source/arm64
+Docker version 29.10.2, build 57d3ebd</code></pre>
+      <p class="code-block__note">Real output, captured 2026-12-24 on an Apple silicon Mac. These are the versions the course was tested with. Yours will be newer.</p>
+    </figure>
+
+    <p>Newer is fine, with one rule. kubectl is supported <a href="https://kubernetes.io/releases/version-skew-policy/">within one minor version, older or newer, of the cluster's API server</a>. The test run used kubectl 1.36 against Kubernetes 1.37, which is inside that window.</p>
+    <p>You may also find two kubectls on your machine. Docker Desktop <a href="https://docs.docker.com/desktop/use-desktop/kubernetes/">includes its own Kubernetes client</a>, so <code>which kubectl</code> can point into the Docker app. Either one works if it's inside the window.</p>
+
+    <h3>The one that doesn't answer</h3>
+    <p>Try the same thing on the last tool.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · this one fails</span>
+      </header>
+      <pre><code class="language-bash">cloud-provider-kind --version</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error: unknown flag: --version</code></pre>
+      <p class="code-block__note">Real output from cloud-provider-kind 0.12.0.</p>
+    </figure>
+
+    <p>The tool is installed. It just has no version flag. The error itself proves the binary runs. Ask Homebrew for the version.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">brew list --versions cloud-provider-kind</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>cloud-provider-kind 0.12.0</code></pre>
+    </figure>
+
+    <p>Tick each tool off as it answers. The list is saved in this browser, like your lesson progress.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="have-title">
+      <p class="tool-frame__title">
+        <span id="have-title">Installed and answering</span>
+        <span class="tag"><span id="have-count">0</span> of 8</span>
+      </p>
+      <ul class="lesson-list" id="have-list">
+        <li><input type="checkbox" id="have-docker" data-tool="docker"><label for="have-docker">Docker Desktop <code>docker --version</code></label></li>
+        <li><input type="checkbox" id="have-kind" data-tool="kind"><label for="have-kind">kind <code>kind --version</code></label></li>
+        <li><input type="checkbox" id="have-kubectl" data-tool="kubectl"><label for="have-kubectl">kubectl <code>kubectl version --client</code></label></li>
+        <li><input type="checkbox" id="have-cpk" data-tool="cpk"><label for="have-cpk">cloud-provider-kind <code>brew list --versions cloud-provider-kind</code></label></li>
+        <li><input type="checkbox" id="have-helm" data-tool="helm"><label for="have-helm">Helm <code>helm version --short</code></label></li>
+        <li><input type="checkbox" id="have-k9s" data-tool="k9s"><label for="have-k9s">k9s, optional <code>k9s version --short</code></label></li>
+        <li><input type="checkbox" id="have-terraform" data-tool="terraform"><label for="have-terraform">Terraform, Module 4 <code>terraform --version</code></label></li>
+        <li><input type="checkbox" id="have-aws" data-tool="aws"><label for="have-aws">AWS CLI, Module 4 <code>aws --version</code></label></li>
+      </ul>
+      <p class="tool-frame__status" id="have-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <h2 id="docker">Docker Desktop has to be running</h2>
+    <p><code>docker --version</code> passed, but it only proves the command line client is installed. kind needs the engine, and the engine only exists while the Docker Desktop app is open.</p>
+    <p>Open Docker Desktop, wait for it to finish starting, then ask the engine a question.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">docker info --format '{{.ServerVersion}}'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>29.10.2</code></pre>
+      <p class="code-block__note">Real output, captured 2026-12-24.</p>
+    </figure>
+
+    <p>A version number means the engine answered. If you get an error about not being able to connect to the Docker daemon, the app isn't running yet. That's the first thing to check whenever a kind command fails later in the course.</p>
+    <p>The next two lessons build on this. Lesson 3 creates your cluster.</p>
+
+    <hr class="divider">
+
+    <h2 id="uninstall">Your uninstall list</h2>
+    <p>This section removes what the course put on your machine. Come back to it when you finish the course, or when you want your machine back. The order matters, because some tools are needed to clean up after themselves.</p>
+
+    <aside class="callout callout--danger">
+      <span class="callout__label">✕ Tear down AWS first</span>
+      <p>If you ran any paid lesson, remove what it created before you uninstall anything. From <code>project/</code>: <code>make down ENV=staging</code>, then <code>make down ENV=prod</code> if you built prod in Module 6, then <code>make destroy-bootstrap</code>.</p>
+      <p>Those commands use Terraform, Helm, kubectl, and the AWS CLI to do the deleting. Uninstalling the tools doesn't stop the bill. The last lesson of Module 4 has a checklist for confirming nothing is left.</p>
+    </aside>
+
+    <h3>1. Clusters and Helm repositories</h3>
+    <p>Delete the local cluster while kind is still installed. The cluster is named <code>scores</code> in every lesson.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kind get clusters
+kind delete cluster --name scores</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>scores
+Deleting cluster "scores" ...
+Deleted nodes: ["scores-control-plane"]</code></pre>
+      <p class="code-block__note">Real output from deleting a scratch cluster on 2026-12-24, with the cluster name changed to <code>scores</code> to match the command.</p>
+    </figure>
+
+    <p><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">Deleting a kind cluster</a> removes its node container. In the test run it also removed the cluster's entry from the kubeconfig file, so there's no stale context left behind.</p>
+    <p>Module 2 builds two images for the score tracker. Remove them while Docker is still installed, with <code>docker image rm score-api:0.1.0 score-worker:0.1.0</code>.</p>
+    <p>Helm keeps a list of chart repositories you've added. Module 3 adds one. List them, then <a href="https://helm.sh/docs/helm/helm_repo_remove/">remove</a> each by name.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm repo list
+helm repo remove metrics-server</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output of helm repo list</span>
+      </header>
+      <pre><code>NAME          	URL
+metrics-server	https://kubernetes-sigs.github.io/metrics-server/</code></pre>
+      <p class="code-block__note">Real output, captured 2026-12-24 after the Module 3 test run. Before Module 3 your list is empty.</p>
+    </figure>
+
+    <h3>2. The tools</h3>
+    <p>Stop <code>cloud-provider-kind</code> first if it's still running in a terminal, with <span class="kbd">Ctrl</span> + <span class="kbd">C</span>. Then uninstall.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">brew uninstall kubernetes-cli
+brew uninstall kind
+brew uninstall cloud-provider-kind
+brew uninstall helm
+brew uninstall k9s
+brew uninstall hashicorp/tap/terraform
+brew uninstall awscli
+brew uninstall --cask docker-desktop</code></pre>
+      <p class="code-block__note">Not run during the build, so no output is shown. The test machine still needs these tools.</p>
+    </figure>
+
+    <p>Skip any line for a tool you had before the course or want to keep. The AWS CLI and Docker Desktop are the likely ones.</p>
+
+    <h3>3. The tap, last</h3>
+    <p>The tap was only there for Terraform, so it goes once Terraform is gone.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">brew untap hashicorp/tap
+brew tap</code></pre>
+    </figure>
+
+    <p><code>brew tap</code> with no arguments <a href="https://docs.brew.sh/Taps">lists the taps you still have</a>. <code>hashicorp/tap</code> shouldn't be in it.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ How to know you're clean</span>
+      <p>From the repo root, run <code>brew bundle check --verbose</code> again. It's the command you started with. Everything you removed should be back on its to-do list.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way a teammate might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="c">
+        <legend>1. A new teammate asks which tool creates the local cluster and which one talks to it. What do you say?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>kubectl creates it, and Helm talks to it.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Docker Desktop creates it, and kind talks to it.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>kind creates it as a Docker container, and kubectl talks to its API.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. kind makes the cluster, kubectl is the client, and Docker runs the container underneath." data-wrong="Not quite. Look at the table again: one tool makes clusters, another is the client for the Kubernetes API."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. You're stuck on a manifest in Module 2. What's the intended use of <code>solutions/</code>?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Compare your file with the matching solution to find the line that differs, then fix yours.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Copy the solution into <code>project/</code> and move on.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Apply the solution file directly and delete yours.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Your work lives in project/. The solution is a reference to compare against." data-wrong="Not quite. Read the two-folder table again. One of them is yours to write."></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>3. You've finished the course, including the paid modules. What's the safe order for cleaning up?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Uninstall everything with Homebrew, then delete the cluster and the AWS resources.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Tear down AWS with Terraform, delete the kind cluster and Helm repos, uninstall the tools, then remove the tap.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Remove the tap, then the tools, then the cluster.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Each tool cleans up its own things, so it has to still be installed when you do that." data-wrong="Not quite. Ask which tool deletes each thing, and whether it's still installed at that point."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"What does someone need installed to run this repo locally, and what is each thing for?" Answer in under a minute, without the table. Then compare with the recap below. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Docker Desktop runs containers. kind uses it to run a cluster. kubectl is the client for that cluster's API.</li>
+      <li>cloud-provider-kind gives the local cluster load balancers and a Gateway API controller. Helm packages what you deploy.</li>
+      <li>Terraform and the AWS CLI wait until Module 4. k9s is optional.</li>
+      <li>You write in <code>project/</code>. <code>solutions/</code> is for comparing. Progress is saved in this browser only.</li>
+      <li>Uninstall in reverse: AWS resources, then clusters and Helm repos, then the tools, then the tap.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m0-l1" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (12)</summary>
+      <ul>
+        <li><a href="https://docs.brew.sh/Brew-Bundle-and-Brewfile">Homebrew Bundle, brew bundle and Brewfile</a>. Homebrew, docs.brew.sh. Installing from a Brewfile, <code>brew bundle check</code>, and the default upgrade behavior.</li>
+        <li><a href="https://docs.brew.sh/Taps">Taps (Third-Party Repositories)</a>. Homebrew, docs.brew.sh. What a tap is, and <code>brew tap</code> and <code>brew untap</code>.</li>
+        <li><a href="https://docs.docker.com/desktop/">Docker Desktop</a>. Docker, docs.docker.com. What Docker Desktop is.</li>
+        <li><a href="https://docs.docker.com/desktop/use-desktop/kubernetes/">Explore the Kubernetes view</a>. Docker, docs.docker.com. Docker Desktop includes a Kubernetes server and client.</li>
+        <li><a href="https://kind.sigs.k8s.io/">kind</a>. The Kubernetes Authors, kind.sigs.k8s.io. Local clusters with Docker container nodes.</li>
+        <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind Quick Start</a>. The Kubernetes Authors, kind.sigs.k8s.io. Creating and deleting clusters by name.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/">Command line tool (kubectl)</a>. The Kubernetes Authors, kubernetes.io. What kubectl is.</li>
+        <li><a href="https://kubernetes.io/releases/version-skew-policy/">Version Skew Policy</a>. The Kubernetes Authors, kubernetes.io. kubectl is supported within one minor version of the API server.</li>
+        <li><a href="https://github.com/kubernetes-sigs/cloud-provider-kind">cloud-provider-kind README</a>. Kubernetes SIGs, github.com. Load balancers and Gateway API support for kind.</li>
+        <li><a href="https://helm.sh/docs/">Helm documentation</a>, <a href="https://helm.sh/docs/topics/charts/">Charts</a>, and <a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. Helm Authors, helm.sh. Helm as a package manager, the chart format, and install, upgrade, and rollback.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/intro">What is Terraform</a> and <a href="https://developer.hashicorp.com/terraform/install">Install Terraform</a>. HashiCorp, developer.hashicorp.com. What it is, and installing from <code>hashicorp/tap</code>.</li>
+        <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-welcome.html">What is the AWS Command Line Interface?</a> Amazon Web Services, AWS CLI User Guide.</li>
+      </ul>
+      <p>Also linked: <a href="https://k9scli.io/">k9s</a> (k9scli.io), <a href="https://helm.sh/docs/helm/helm_repo_remove/">helm repo remove</a> (helm.sh), and <a href="https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html">aws sts get-caller-identity</a> (AWS CLI Command Reference), which the tool matcher mentions. Links checked 2026-12-24. The Homebrew, Docker, GitHub, and k9s pages are outside the course's usual doc sites, because those tools document themselves there.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../index.html">← Dashboard</a>
+      <a class="btn" href="lesson-02-ecs-map.html">The ECS-to-Kubernetes map →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  /* Storage goes through LK8S. If course.js didn't load, the page still works and just forgets. */
+  var store = window.LK8S || { read: function (key, fallback) { return fallback; }, write: function () {} };
+
+  /* Tool matcher */
+  var TOOLS = [
+    ["docker", "Docker Desktop"],
+    ["kind", "kind"],
+    ["kubectl", "kubectl"],
+    ["cpk", "cloud-provider-kind"],
+    ["helm", "Helm"],
+    ["k9s", "k9s"],
+    ["terraform", "Terraform"],
+    ["aws", "AWS CLI"]
+  ];
+  var CASES = [
+    ["You want a Kubernetes cluster on your laptop that you can throw away and rebuild whenever you like.", "kind", "kind creates and deletes whole clusters. Each node is a Docker container, so a rebuild is quick."],
+    ["A lesson hands you a YAML file and says to send it to the cluster.", "kubectl", "kubectl is the client for the Kubernetes API. Applying a file is its most common job."],
+    ["Your Gateway on the local cluster has no address, so there's nothing to curl.", "cpk", "cloud-provider-kind is the piece that gives a kind cluster load balancers and Gateway addresses. It has to be running."],
+    ["You want to install the same app twice with different settings, and roll one of them back.", "helm", "Helm packages manifests as a chart, and tracks each install so it can be upgraded or rolled back."],
+    ["Every kind command fails before it creates anything, with a message about the Docker daemon.", "docker", "kind runs nodes as containers. If Docker Desktop isn't open, there's no engine to run them."],
+    ["You need a VPC, an EKS cluster, and a database that you can create and destroy with one command.", "terraform", "Terraform builds AWS infrastructure from files, and removes it the same way."],
+    ["You'd like a live view of every Pod that updates by itself, without retyping a command.", "k9s", "k9s is a terminal UI that keeps watching the cluster. kubectl get pods --watch gets close, and k9s is optional."],
+    ["Before a paid lesson, you want to confirm which AWS account your terminal is signed in to.", "aws", "That's the AWS CLI, with aws sts get-caller-identity. kubectl knows about clusters, and nothing about AWS accounts."]
+  ];
+  var at = 0, score = 0, answered = false, finished = false;
+  var choices = el("match-choices"), verdict = el("match-verdict"), why = el("match-why");
+
+  TOOLS.forEach(function (t) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn";
+    b.textContent = t[1];
+    b.setAttribute("data-tool", t[0]);
+    b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", function () { pick(t[0], b); });
+    choices.appendChild(b);
+  });
+
+  function label(id) {
+    for (var i = 0; i < TOOLS.length; i++) if (TOOLS[i][0] === id) return TOOLS[i][1];
+    return id;
+  }
+
+  function show() {
+    answered = false;
+    finished = false;
+    el("match-count").textContent = (at + 1) + " of " + CASES.length;
+    el("match-scenario").textContent = CASES[at][0];
+    verdict.textContent = "";
+    verdict.removeAttribute("data-state");
+    why.textContent = "Pick a tool.";
+    choices.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
+    el("match-next").textContent = at === CASES.length - 1 ? "See your score" : "Next situation";
+  }
+
+  function pick(id, btn) {
+    if (finished) return;
+    choices.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
+    var right = id === CASES[at][1];
+    if (!answered && right) score++;
+    answered = true;
+    verdict.setAttribute("data-state", right ? "ok" : "bad");
+    verdict.textContent = right ? "✓ Right: " + label(id) + "." : "✕ Not this one. Try again, or read on: it's " + label(CASES[at][1]) + ".";
+    why.textContent = CASES[at][2];
+  }
+
+  el("match-next").addEventListener("click", function () {
+    if (at < CASES.length - 1) { at++; show(); return; }
+    finished = true;
+    choices.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
+    el("match-scenario").textContent = "Done. " + score + " of " + CASES.length + " right on the first pick.";
+    verdict.textContent = "";
+    verdict.removeAttribute("data-state");
+    why.textContent = "Start over to run them again.";
+  });
+  el("match-reset").addEventListener("click", function () { at = 0; score = 0; show(); });
+  show();
+
+  /* Installed checklist, saved through LK8S */
+  var boxes = Array.prototype.slice.call(document.querySelectorAll("#have-list input"));
+  function renderHave() {
+    var have = store.read("m0_tools", []);
+    boxes.forEach(function (b) { b.checked = have.indexOf(b.getAttribute("data-tool")) !== -1; });
+    var n = boxes.filter(function (b) { return b.checked; }).length;
+    el("have-count").textContent = n;
+    el("have-msg").textContent = n === boxes.length ? "✓ All eight answer. You're ready for the cluster." : n + " ticked. The first four are all you need for Modules 0 to 2.";
+  }
+  boxes.forEach(function (b) {
+    b.addEventListener("change", function () {
+      store.write("m0_tools", boxes.filter(function (x) { return x.checked; }).map(function (x) { return x.getAttribute("data-tool"); }));
+      renderHave();
+    });
+  });
+  renderHave();
+
+  /* Check-in */
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

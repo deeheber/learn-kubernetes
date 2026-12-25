@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The ECS-to-Kubernetes map · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 0 · Orientation</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 2</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 0 · Lesson 2</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--free">Free · no cluster needed</span>
+    </div>
+    <h1>The ECS-to-Kubernetes map</h1>
+    <p>You already know how to run containers on AWS. This lesson lines up what you know against what Kubernetes calls it, and marks the places where the comparison stops working.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 1 installed the tools. This lesson is all reading and clicking, with nothing to run. Lesson 3 creates the cluster, and the vocabulary from this page is what you'll see in its output.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Name the closest Kubernetes match for each ECS concept you use, and say how it differs.</li>
+      <li>Explain why an ECS service is not a Kubernetes Service.</li>
+      <li>List four Kubernetes ideas that have no ECS equivalent.</li>
+      <li>Walk through what the control plane does with one <code>kubectl apply</code>.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#read">How to read the map</a></li>
+        <li><a href="#map">The map</a></li>
+        <li><a href="#traps">Three mappings that catch people</a></li>
+        <li><a href="#kcna">What KCNA gave you</a></li>
+        <li><a href="#plane">The control plane, one apply at a time</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="read">How to read the map</h2>
+    <p>A map like this is useful for about a month. It gets you oriented fast. Then the differences start to matter more than the similarities, and you stop translating.</p>
+    <p>So every entry has three parts.</p>
+    <ul>
+      <li><strong>Closest match.</strong> The Kubernetes thing that does the nearest job.</li>
+      <li><strong>How it differs.</strong> What's true of one and not the other.</li>
+      <li><strong>Where it breaks.</strong> The point where thinking in ECS terms will lead you wrong.</li>
+    </ul>
+    <p>"Closest" is this course's judgment. The facts on each side link to the AWS and Kubernetes docs, so you can check them.</p>
+
+    <h2 id="map">The map</h2>
+    <p>Select an ECS concept. Start with the ones you use every week. The four at the bottom go the other way: Kubernetes ideas with nothing on the ECS side.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="map-title">
+      <p class="tool-frame__title">
+        <span id="map-title">ECS to Kubernetes</span>
+        <span class="tag">Clickable map · 17 + 4</span>
+      </p>
+
+      <div class="explorer">
+        <div>
+          <p id="grp-ecs"><strong>You know this from ECS</strong></p>
+          <div class="btn-row" role="group" aria-labelledby="grp-ecs">
+          <button class="btn" type="button" data-map="cluster" aria-pressed="false">Cluster</button>
+          <button class="btn" type="button" data-map="taskdef" aria-pressed="false">Task definition</button>
+          <button class="btn" type="button" data-map="task" aria-pressed="false">Task</button>
+          <button class="btn" type="button" data-map="service" aria-pressed="true">Service</button>
+          <button class="btn" type="button" data-map="desired" aria-pressed="false">desiredCount</button>
+          <button class="btn" type="button" data-map="revision" aria-pressed="false">Service revision</button>
+          <button class="btn" type="button" data-map="targetgroup" aria-pressed="false">Target group / Service Connect</button>
+          <button class="btn" type="button" data-map="listener" aria-pressed="false">ALB listener rule</button>
+          <button class="btn" type="button" data-map="taskrole" aria-pressed="false">Task role</button>
+          <button class="btn" type="button" data-map="execrole" aria-pressed="false">Task execution role</button>
+          <button class="btn" type="button" data-map="secrets" aria-pressed="false">Secrets Manager / SSM injection</button>
+          <button class="btn" type="button" data-map="scheduled" aria-pressed="false">Scheduled task (EventBridge)</button>
+          <button class="btn" type="button" data-map="fargate" aria-pressed="false">Fargate</button>
+          <button class="btn" type="button" data-map="capacity" aria-pressed="false">Capacity provider</button>
+          <button class="btn" type="button" data-map="logs" aria-pressed="false">awslogs driver</button>
+          <button class="btn" type="button" data-map="autoscaling" aria-pressed="false">Service auto scaling</button>
+          <button class="btn" type="button" data-map="iac" aria-pressed="false">CloudFormation / CDK</button>
+          </div>
+          <p id="grp-k8s"><strong>Kubernetes only, no ECS equivalent</strong></p>
+          <div class="btn-row" role="group" aria-labelledby="grp-k8s">
+          <button class="btn" type="button" data-map="controllers" aria-pressed="false">Controllers you can extend</button>
+          <button class="btn" type="button" data-map="namespaces" aria-pressed="false">Namespaces</button>
+          <button class="btn" type="button" data-map="labels" aria-pressed="false">Labels and selectors</button>
+          <button class="btn" type="button" data-map="crds" aria-pressed="false">Custom resources (CRDs)</button>
+          </div>
+          <p class="tool-frame__status" id="map-seen" role="status" aria-live="polite"></p>
+        </div>
+
+        <aside class="card explain" id="map-panels" aria-live="polite" aria-label="Selected mapping">
+        <div data-panel="cluster">
+          <h3>ECS cluster → Kubernetes cluster, or a namespace</h3>
+          <dl>
+            <dt>Closest match</dt><dd>An <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">ECS cluster</a> is a logical grouping of tasks or services. A <a href="https://kubernetes.io/docs/concepts/architecture/">Kubernetes cluster</a> is a control plane plus a set of worker machines called nodes.</dd>
+            <dt>How it differs</dt><dd>The ECS one is a grouping inside a managed service. The Kubernetes one is running software, with its own API server that you talk to directly. On EKS, <a href="https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html">AWS manages that control plane</a> for you.</dd>
+            <dt>Where it breaks</dt><dd>If you use ECS clusters as cheap boundaries between apps or teams, the closer Kubernetes tool is a <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">namespace</a>, which isolates groups of resources inside one cluster. Don't turn every ECS cluster into a Kubernetes cluster by reflex.</dd>
+          </dl>
+        </div>
+        <div data-panel="taskdef">
+          <h3>Task definition → Pod template</h3>
+          <dl>
+            <dt>Closest match</dt><dd>A <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html">task definition</a> is a blueprint: the containers, their CPU and memory, logging, and the IAM role. A <a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pod template</a> is the specification for creating Pods, and it lives inside a workload such as a Deployment or a Job.</dd>
+            <dt>How it differs</dt><dd>You register a task definition on its own, then run it as a task or a service. A Pod template isn't a separate object. It's a section of the Deployment, and changing it is what starts a rollout.</dd>
+            <dt>Where it breaks</dt><dd>A task definition also names the task role and the log driver. In Kubernetes those aren't in the template: identity is a ServiceAccount the Pod points at, and log shipping is a cluster concern. One ECS file becomes several small objects.</dd>
+          </dl>
+        </div>
+        <div data-panel="task">
+          <h3>Task → Pod</h3>
+          <dl>
+            <dt>Closest match</dt><dd>A <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html">task is the instantiation of a task definition</a>. A <a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pod</a> is the smallest deployable unit: one or more containers with shared storage and network.</dd>
+            <dt>How it differs</dt><dd>This is the cleanest row on the map. One detail: <a href="https://kubernetes.io/docs/concepts/services-networking/">every Pod gets its own cluster-wide IP address</a>. In ECS a task gets its own network interface only in the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-networking-awsvpc.html">awsvpc network mode</a>.</dd>
+            <dt>Where it breaks</dt><dd>Running a <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/standalone-tasks.html">standalone task</a> for run-once work is normal in ECS. The Kubernetes docs say <a href="https://kubernetes.io/docs/concepts/workloads/pods/">you usually don't create Pods directly</a>. Run-once work is a Job.</dd>
+          </dl>
+        </div>
+        <div data-panel="service">
+          <h3>ECS service → Deployment (not a Kubernetes Service)</h3>
+          <dl>
+            <dt>Closest match</dt><dd>An <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">ECS service</a> runs and maintains a specified number of tasks. A <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployment</a> does that for Pods, and handles replacing them when the template changes.</dd>
+            <dt>How it differs</dt><dd>This is the naming trap. A <a href="https://kubernetes.io/docs/concepts/services-networking/service/">Kubernetes Service</a> is a networking object. It exposes a group of Pods behind one endpoint. It doesn't keep anything running.</dd>
+            <dt>Where it breaks</dt><dd>One ECS service definition holds the count, the rollout settings, the load balancer, and the scaling hooks. Kubernetes splits those across a Deployment, a Service, an HTTPRoute, and a HorizontalPodAutoscaler. That's more objects, and each one is replaceable.</dd>
+          </dl>
+        </div>
+        <div data-panel="desired">
+          <h3>desiredCount → spec.replicas</h3>
+          <dl>
+            <dt>Closest match</dt><dd><code>desiredCount</code> on the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">ECS service</a> and <code>.spec.replicas</code> on the <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployment</a>. Both are a number you declare and something else maintains.</dd>
+            <dt>How it differs</dt><dd>Barely. In ECS the service scheduler maintains it. In Kubernetes a controller does, and Module 1 starts by watching that happen.</dd>
+            <dt>Where it breaks</dt><dd>Once an autoscaler is attached, it owns the number. ECS <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html">changes the desired number of tasks</a> for you, and a <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">HorizontalPodAutoscaler manages the Deployment's replicas</a>. Module 5 comes back to autoscaling.</dd>
+          </dl>
+        </div>
+        <div data-panel="revision">
+          <h3>Service revision → ReplicaSet</h3>
+          <dl>
+            <dt>Closest match</dt><dd>A <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-revision.html">service revision</a> records the configuration ECS is trying to deploy, and ECS makes a new one for each deployment. A Deployment makes a new <a href="https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/">ReplicaSet</a> for <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">each version of its Pod template</a>.</dd>
+            <dt>How it differs</dt><dd>A service revision is a read-only record. A ReplicaSet is a live object. It owns Pods, and a rollout is the Deployment scaling the new one up while it scales the old one down.</dd>
+            <dt>Where it breaks</dt><dd>Rollback. ECS rolls back to the last successfully deployed revision. Kubernetes lets you <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">roll back to an earlier Deployment revision</a>, and keeps a limited history of old ReplicaSets to do it with.</dd>
+          </dl>
+        </div>
+        <div data-panel="targetgroup">
+          <h3>Target group, Service Connect → Kubernetes Service</h3>
+          <dl>
+            <dt>Closest match</dt><dd>A <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html">target group</a> routes requests to registered targets. <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect</a> lets services reach each other by a short name. A <a href="https://kubernetes.io/docs/concepts/services-networking/service/">Kubernetes Service</a> does both jobs inside the cluster, and gets a <a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS name</a>.</dd>
+            <dt>How it differs</dt><dd>ECS <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb.html">registers and deregisters tasks with the target group</a> for you. A Service finds its Pods by <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/">label selector</a>, and the matches are tracked in <a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlices</a>. A wrong label gives you a Service with nothing behind it, and no error.</dd>
+            <dt>Where it breaks</dt><dd>Service Connect runs a proxy in every task, with load balancing, outlier detection, and metrics. The ECS docs call the result a service mesh. A plain Service has no per-Pod proxy: <a href="https://kubernetes.io/docs/concepts/overview/components/">kube-proxy maintains network rules on each node</a>, and that's all.</dd>
+          </dl>
+        </div>
+        <div data-panel="listener">
+          <h3>ALB listener rule → HTTPRoute on a Gateway</h3>
+          <dl>
+            <dt>Closest match</dt><dd>In front of an ECS service you put an <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb.html">Application Load Balancer</a>. Each <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html">listener rule</a> on it has conditions and actions, such as forwarding to a target group. An <a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">HTTPRoute</a> holds HTTP rules that map traffic from a Gateway listener to a Service. The load balancer itself maps to the Gateway.</dd>
+            <dt>How it differs</dt><dd>Gateway API is <a href="https://gateway-api.sigs.k8s.io/docs/concepts/api-overview/">split into three kinds</a>: a GatewayClass names the controller, a Gateway asks for a load balancer, and routes attach to it. Different people can own each part.</dd>
+            <dt>Where it breaks</dt><dd>A Gateway is only a request. Something has to build it. On EKS Auto Mode that's <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">AWS, which provisions an ALB</a>. On kind it's a program you run yourself in Lesson 3. Older clusters use <a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a> for this job, and that API is frozen.</dd>
+          </dl>
+        </div>
+        <div data-panel="taskrole">
+          <h3>Task role → ServiceAccount, plus EKS Pod Identity</h3>
+          <dl>
+            <dt>Closest match</dt><dd>The <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">task role</a> lets your application code call AWS. A <a href="https://kubernetes.io/docs/concepts/security/service-accounts/">ServiceAccount</a> gives the processes in a Pod an identity. On EKS, a <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">Pod Identity association maps an IAM role to a service account in a namespace</a>.</dd>
+            <dt>How it differs</dt><dd>It's two steps where ECS has one. A ServiceAccount is an identity inside the cluster. It means nothing to IAM until you associate a role with it.</dd>
+            <dt>Where it breaks</dt><dd>The same ServiceAccount is also what <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Kubernetes RBAC</a> grants cluster permissions to. So one identity sits in two permission systems: RBAC for the Kubernetes API, IAM for AWS. With ECS you only think about IAM.</dd>
+          </dl>
+        </div>
+        <div data-panel="execrole">
+          <h3>Task execution role → no single equivalent</h3>
+          <dl>
+            <dt>Closest match</dt><dd>There isn't a clean one. The <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_execution_IAM_role.html">task execution role</a> lets the ECS agent pull images, send logs, and fetch secrets on your behalf. In Kubernetes the <a href="https://kubernetes.io/docs/concepts/containers/images/">kubelet pulls images</a>, and on EKS it uses the <a href="https://docs.aws.amazon.com/eks/latest/userguide/create-node-role.html">node's IAM role to read from ECR</a>.</dd>
+            <dt>How it differs</dt><dd>ECS sets this per task definition. Kubernetes image access is per node. A registry that needs its own credentials is handled with <a href="https://kubernetes.io/docs/concepts/containers/images/"><code>imagePullSecrets</code></a> on the Pod.</dd>
+            <dt>Where it breaks</dt><dd>The logs and secrets parts have no home here. Nothing fetches secrets for a Pod before it starts, and nothing ships its logs. Those are the next rows down: Secrets Manager injection and the awslogs driver.</dd>
+          </dl>
+        </div>
+        <div data-panel="secrets">
+          <h3>Secrets Manager or SSM injection → Secret, or the app reads it</h3>
+          <dl>
+            <dt>Closest match</dt><dd>ECS <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html">injects values from Secrets Manager or Parameter Store</a> into the container as environment variables. A Kubernetes <a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secret</a> can also be handed to a container as environment variables or as files.</dd>
+            <dt>How it differs</dt><dd>An ECS task definition only points at a secret that lives in AWS. A Kubernetes Secret is an object stored in the cluster, and by default it sits <a href="https://kubernetes.io/docs/concepts/configuration/secret/">unencrypted in etcd</a>.</dd>
+            <dt>Where it breaks</dt><dd>Kubernetes itself doesn't copy anything out of Secrets Manager. You either add <a href="https://docs.aws.amazon.com/eks/latest/userguide/manage-secrets.html">AWS's provider for the Secrets Store CSI Driver</a>, which mounts secrets as files, or the app reads Secrets Manager with its own role. This course does the second for the database password.</dd>
+          </dl>
+        </div>
+        <div data-panel="scheduled">
+          <h3>Scheduled task via EventBridge → CronJob</h3>
+          <dl>
+            <dt>Closest match</dt><dd><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tasks-scheduled-eventbridge-scheduler.html">EventBridge Scheduler</a> starts ECS tasks on a schedule. A <a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob creates Jobs on a repeating schedule</a>.</dd>
+            <dt>How it differs</dt><dd>The ECS scheduler is a separate AWS service with its own execution role. A CronJob is an object in the same namespace as your app, run by a built-in controller. It doesn't start a Pod directly. It creates a <a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Job, which creates the Pod and retries it</a> if it fails.</dd>
+            <dt>Where it breaks</dt><dd>EventBridge Scheduler offers rate-based, cron-based, and one-time schedules. A CronJob takes cron syntax, with an optional <code>.spec.timeZone</code>. A one-time run is a plain Job that you create yourself.</dd>
+          </dl>
+        </div>
+        <div data-panel="fargate">
+          <h3>Fargate → EKS Auto Mode nodes (closest in this course)</h3>
+          <dl>
+            <dt>Closest match</dt><dd><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html">Fargate</a> runs containers with no servers for you to manage. Kubernetes always has <a href="https://kubernetes.io/docs/concepts/architecture/nodes/">nodes</a>. The closest thing in this course is <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">EKS Auto Mode</a>, which adds and removes nodes as your Pods need them and keeps them patched.</dd>
+            <dt>How it differs</dt><dd>You can see the nodes, and Pods share them. On Fargate each task has its own isolation boundary and doesn't share a kernel with other tasks.</dd>
+            <dt>Where it breaks</dt><dd>Billing and isolation. With Fargate you <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">pay only for the resources your tasks use</a>. With nodes, the bill follows the instances, however full they are. EKS can also <a href="https://docs.aws.amazon.com/eks/latest/userguide/fargate.html">run Pods on Fargate</a>. This course doesn't use it.</dd>
+          </dl>
+        </div>
+        <div data-panel="capacity">
+          <h3>Capacity provider → node autoscaling</h3>
+          <dl>
+            <dt>Closest match</dt><dd>ECS <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/capacity-launch-type-comparison.html">capacity providers</a> cover Fargate, Fargate Spot, Auto Scaling groups, and ECS Managed Instances. In Kubernetes the matching idea is <a href="https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/">node autoscaling</a>, done by Cluster Autoscaler or Karpenter. <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">EKS Auto Mode relies on Karpenter</a>.</dd>
+            <dt>How it differs</dt><dd>In ECS a service picks its capacity provider strategy. A Pod doesn't pick. The <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/">scheduler</a> looks for a node the Pod fits on, and the autoscaler adds a node when none does.</dd>
+            <dt>Where it breaks</dt><dd>There's no strategy field on a Deployment. To steer Pods toward certain nodes you use <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/">node labels, selectors, and affinity</a>. It's the label idea again.</dd>
+          </dl>
+        </div>
+        <div data-panel="logs">
+          <h3>awslogs log driver → stdout, kubectl logs, and an add-on</h3>
+          <dl>
+            <dt>Closest match</dt><dd>The <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html">awslogs driver</a> passes a container's stdout and stderr to CloudWatch Logs. Kubernetes captures the same two streams, and <a href="https://kubernetes.io/docs/concepts/cluster-administration/logging/"><code>kubectl logs</code></a> reads them.</dd>
+            <dt>How it differs</dt><dd>In ECS it's a setting on each container. In Kubernetes there's no setting on the Pod at all. Write to stdout and you're done with your part.</dd>
+            <dt>Where it breaks</dt><dd>Storage. The docs say <a href="https://kubernetes.io/docs/concepts/cluster-administration/logging/">Kubernetes does not provide a native storage solution for log data</a>. Logs sit on the node, and when a Pod is evicted they go with it. Shipping them somewhere is a cluster add-on. Module 5 comes back to logs.</dd>
+          </dl>
+        </div>
+        <div data-panel="autoscaling">
+          <h3>Service auto scaling → HorizontalPodAutoscaler</h3>
+          <dl>
+            <dt>Closest match</dt><dd><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html">Service auto scaling</a> changes the desired count through Application Auto Scaling. A <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">HorizontalPodAutoscaler</a> changes a Deployment's replica count to match observed metrics.</dd>
+            <dt>How it differs</dt><dd>ECS publishes CPU and memory metrics to CloudWatch for you. The HorizontalPodAutoscaler reads a metrics API that's generally provided by metrics-server, and that's something you install. kind doesn't include it.</dd>
+            <dt>Where it breaks</dt><dd>ECS offers target tracking, step scaling, and scheduled scaling. The HorizontalPodAutoscaler works from metric targets. And it only adds Pods. Whether there's a node to put them on is the capacity row.</dd>
+          </dl>
+        </div>
+        <div data-panel="iac">
+          <h3>CloudFormation or CDK → manifests, Helm, and Terraform</h3>
+          <dl>
+            <dt>Closest match</dt><dd>A <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-with-cloudformation.html">CloudFormation template</a>, or a <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tutorial-ecs-web-server-cdk.html">CDK app synthesized into one</a>, describes your ECS resources. Kubernetes objects are described in YAML files and <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/object-management/">applied with <code>kubectl apply</code></a>.</dd>
+            <dt>How it differs</dt><dd>CloudFormation does its work when you create or update a stack. Kubernetes <a href="https://kubernetes.io/docs/concepts/architecture/controller/">controllers never stop</a> comparing what you asked for with what exists.</dd>
+            <dt>Where it breaks</dt><dd>There's no stack. <code>kubectl apply</code> doesn't treat your files as one unit that can be rolled back together. <a href="https://helm.sh/docs/intro/using_helm/">Helm adds that</a>: each install of a chart is a release you can upgrade or roll back. The AWS side still needs its own tool, and here that's <a href="https://developer.hashicorp.com/terraform/intro">Terraform</a>.</dd>
+          </dl>
+        </div>
+        <div data-panel="controllers">
+          <h3>Reconciling controllers you can extend</h3>
+          <dl>
+            <dt>What it is</dt><dd>Almost every behavior in Kubernetes is a <a href="https://kubernetes.io/docs/concepts/architecture/controller/">controller</a>: a loop that compares what you asked for with what exists. You can add your own, which the docs call the <a href="https://kubernetes.io/docs/concepts/extend-kubernetes/operator/">operator pattern</a>.</dd>
+            <dt>ECS equivalent</dt><dd><strong>None.</strong> The ECS service scheduler is a loop like this for services, but you can't add new loops to ECS.</dd>
+            <dt>Why it matters</dt><dd>Most things you'll install into a cluster are controllers. cloud-provider-kind in Lesson 3 is one. So is Argo CD in Module 5.</dd>
+          </dl>
+        </div>
+        <div data-panel="namespaces">
+          <h3>Namespaces</h3>
+          <dl>
+            <dt>What it is</dt><dd>A <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">namespace</a> isolates a group of resources inside one cluster. Names only have to be unique within it.</dd>
+            <dt>ECS equivalent</dt><dd><strong>None.</strong> The nearest habits are separate ECS clusters or separate accounts. Watch the word: a <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect namespace</a> is a naming scope for service discovery, which is a different thing.</dd>
+            <dt>Why it matters</dt><dd>Access rules and quotas attach to namespaces. Module 5 uses them to give a team its own space in a shared cluster.</dd>
+          </dl>
+        </div>
+        <div data-panel="labels">
+          <h3>Labels and selectors as the wiring</h3>
+          <dl>
+            <dt>What it is</dt><dd><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/">Labels</a> are key and value pairs on objects, and selectors pick objects by label. That's how a Service finds its Pods and how a Deployment knows which Pods are its own.</dd>
+            <dt>ECS equivalent</dt><dd><strong>None.</strong> <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-using-tags.html">ECS tags</a> categorize resources, for example for billing. They don't connect one resource to another. ECS does that by direct reference.</dd>
+            <dt>Why it matters</dt><dd>A mistyped label fails without an error. The Service just has no Pods behind it.</dd>
+          </dl>
+        </div>
+        <div data-panel="crds">
+          <h3>CustomResourceDefinitions</h3>
+          <dl>
+            <dt>What it is</dt><dd>A <a href="https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/">custom resource</a> is an extension of the Kubernetes API. Install a CustomResourceDefinition and the cluster has a new kind of object. <a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">Gateway API</a> arrives this way.</dd>
+            <dt>ECS equivalent</dt><dd><strong>None.</strong> You can't add a resource type to the ECS API.</dd>
+            <dt>Why it matters</dt><dd>It explains an error you'll meet in Lesson 3: <code>no matches for kind</code>. It means the definition for that kind hasn't been installed yet.</dd>
+          </dl>
+        </div>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>You don't need to memorize the map. It stays here, and later lessons carry an "In ECS terms" note wherever one of these comparisons helps.</p>
+
+    <hr class="divider">
+
+    <h2 id="traps">Three mappings that catch people</h2>
+    <p>If you only keep three things from the map, keep these.</p>
+
+    <h3>1. Service means something else</h3>
+    <p>In ECS, a service keeps your tasks running. In Kubernetes, a <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployment</a> does that. A <a href="https://kubernetes.io/docs/concepts/services-networking/service/">Kubernetes Service</a> is the network name in front of the Pods.</p>
+    <p>You'll hear "the service is down" from both camps. Ask which one they mean.</p>
+
+    <h3>2. Things find each other by label</h3>
+    <p>ECS connects resources by direct reference. A service names its task definition and its target group. Kubernetes connects most things by <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/">label and selector</a>. A Service describes its Pods by label instead of listing them.</p>
+
+    <p class="pull-quote">In ECS you wire things together. In Kubernetes you label things, and describe what you're looking for.</p>
+
+    <p>That's flexible, and it fails quietly. A typo in a label doesn't raise an error. You get a Service with no Pods behind it.</p>
+
+    <h3>3. Identity takes two steps</h3>
+    <p>An ECS task role is one setting. In Kubernetes on AWS, a Pod runs as a <a href="https://kubernetes.io/docs/concepts/security/service-accounts/">ServiceAccount</a>, and <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">EKS Pod Identity</a> maps that ServiceAccount to an IAM role. Module 4 builds this, and proves it by having one Pod denied where another is allowed.</p>
+
+    <hr class="divider">
+
+    <h2 id="kcna">What KCNA gave you</h2>
+    <p>You've seen most of this vocabulary before. The <a href="https://www.cncf.io/training/certification/kcna/">KCNA exam</a> weights its domains like this, according to the CNCF's page for it.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>KCNA domain</th><th>Weight</th><th>Where this course picks it up</th></tr></thead>
+        <tbody>
+          <tr><td>Kubernetes Fundamentals</td><td>44%</td><td>Modules 1 and 2. You'll build each object instead of recognizing it.</td></tr>
+          <tr><td>Container Orchestration</td><td>28%</td><td>Scheduling, networking, and service discovery, from Lesson 3 onward.</td></tr>
+          <tr><td>Cloud Native Application Delivery</td><td>16%</td><td>Module 3 with Helm, and Module 5 with a pipeline and Argo CD.</td></tr>
+          <tr><td>Cloud Native Architecture</td><td>12%</td><td>Autoscaling and observability in Module 5.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>KCNA asks you to recognize the pieces. This course asks you to operate them. The piece worth refreshing before you touch a cluster is the control plane, because every command you run for the next six modules goes through it.</p>
+
+    <h2 id="plane">The control plane, one apply at a time</h2>
+    <p>A cluster is <a href="https://kubernetes.io/docs/concepts/architecture/">a control plane plus a set of worker machines called nodes</a>. Five components do nearly all the work you'll care about. These one-line jobs are from the <a href="https://kubernetes.io/docs/concepts/overview/components/">Kubernetes components page</a>.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>API server</strong> Exposes the Kubernetes HTTP API. Everything talks to it, including you.<span class="chain__owns">kube-apiserver</span></li>
+        <li><strong>etcd</strong> The key-value store that holds all API server data.<span class="chain__owns">etcd</span></li>
+        <li><strong>Controller manager</strong> Runs the controllers that make the API's objects do something.<span class="chain__owns">kube-controller-manager</span></li>
+        <li><strong>Scheduler</strong> Looks for Pods with no node yet, and assigns each to a suitable one.<span class="chain__owns">kube-scheduler</span></li>
+        <li><strong>kubelet</strong> Runs on every node, and makes sure that node's Pods and containers are running.<span class="chain__owns">kubelet</span></li>
+      </ol>
+      <figcaption class="figure__caption">The first four are the control plane. The kubelet is on each node. Nothing in this row talks to another box directly: they all read and write through the API server.</figcaption>
+    </figure>
+
+    <p>Now follow one command through them. Step forward and say each step out loud before you read it.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="walk-title">
+      <p class="tool-frame__title">
+        <span id="walk-title">What happens after <code>kubectl apply -f deployment.yaml</code></span>
+        <span class="tag">Stepper</span>
+      </p>
+      <div class="readout">
+        <span><strong id="walk-step">1 of 6</strong>step</span>
+        <span><strong id="walk-who">kubectl → API server</strong>who's acting</span>
+      </div>
+      <p id="walk-text" role="status" aria-live="polite"></p>
+      <div class="btn-row">
+        <button class="btn" type="button" id="walk-back">← Back</button>
+        <button class="btn btn--primary" type="button" id="walk-next">Next →</button>
+        <button class="btn btn--ghost" type="button" id="walk-reset">Start over</button>
+      </div>
+      <ul class="event-log" id="walk-log" aria-label="Steps so far"></ul>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p><code>kubectl apply</code> didn't start a container. It stored what you asked for, and returned. Everything after step 2 is the cluster reacting. Module 1 opens with this idea.</p>
+
+    <h3>They're real, and you can list them</h3>
+    <p>On the cluster you'll create in Lesson 3, the control plane runs as Pods in a namespace called <code>kube-system</code>. Here's that list from a fresh kind cluster.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · you'll run this in Lesson 3</span>
+      </header>
+      <pre><code class="language-bash">kubectl -n kube-system get pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                                           READY   STATUS    RESTARTS   AGE
+coredns-559f6c778d-4bd4w                       1/1     Running   0          30s
+coredns-559f6c778d-rc9bz                       1/1     Running   0          30s
+etcd-scores-control-plane                      1/1     Running   0          38s
+kindnet-b79lg                                  1/1     Running   0          30s
+kube-apiserver-scores-control-plane            1/1     Running   0          37s
+kube-controller-manager-scores-control-plane   1/1     Running   0          37s
+kube-proxy-wd7q6                               1/1     Running   0          30s
+kube-scheduler-scores-control-plane            1/1     Running   0          37s</code></pre>
+      <p class="code-block__note">Real output from kind 0.33.0 with Kubernetes 1.37, captured 2026-12-24 on a scratch cluster. The cluster name is changed to <code>scores</code>, the name Lesson 3 uses, and the columns are re-aligned to fit.</p>
+    </figure>
+
+    <p>Four of the five are right there by name: <code>etcd</code>, <code>kube-apiserver</code>, <code>kube-controller-manager</code>, and <code>kube-scheduler</code>.</p>
+    <p>The kubelet isn't in the list. It isn't a Pod. It's an agent on the node itself, and it's the thing that started all of these. Running control plane components this way, as <a href="https://kubernetes.io/docs/concepts/workloads/pods/">static Pods that the kubelet supervises directly</a>, is the main use the docs give for static Pods.</p>
+    <p>The rest are supporting parts. <code>coredns</code> answers <a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS for Services and Pods</a>. <code>kube-proxy</code> <a href="https://kubernetes.io/docs/concepts/overview/components/">maintains the network rules that make Services work</a>. <code>kindnet</code> is kind's own Pod network.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>You've never seen this layer, because <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/Welcome.html">ECS is a fully managed service</a> and its control plane isn't yours to look at.</p>
+      <p>EKS sits in between. <a href="https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html">AWS manages the Kubernetes control plane</a>, so you won't see those four Pods there. But you still talk to its API server with kubectl, and the five jobs are the same.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. A teammate from an ECS team says "I'll create a Kubernetes Service to keep three copies of the api running." What's wrong?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>Nothing. A Kubernetes Service is the same as an ECS service.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>A Kubernetes Service is a network name in front of Pods. A Deployment keeps the copies running.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>They need a ReplicaSet and a Service, and no Deployment.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Same word, different job. The ECS service maps to a Deployment." data-wrong="Not quite. Open the Service entry in the map and read how it differs."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. In ECS, the task execution role lets the agent pull your image. What pulls the image in Kubernetes?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The API server, using the Deployment's ServiceAccount.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The scheduler, before it picks a node.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The kubelet on the node, using the node's credentials or the Pod's <code>imagePullSecrets</code>.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Image access belongs to the node, not to a per-workload role." data-wrong="Not quite. Open the task execution role entry. It's the one with no clean match."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. A Pod exists in the API but has no node assigned. Which component's job is it to fix that?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The scheduler.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>The kubelet.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>etcd.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The scheduler assigns the node. Only then does that node's kubelet start the containers." data-wrong="Not quite. Step through the walkthrough again and watch for the step that picks a node."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"You know ECS. Explain Kubernetes to me in a minute: what maps cleanly, and what doesn't?" Answer without the map. Then compare with the recap below. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Task definition, task, and desired count map closely to Pod template, Pod, and replicas.</li>
+      <li>An ECS service maps to a Deployment. A Kubernetes Service is networking: the stable name in front of Pods.</li>
+      <li>One ECS definition becomes several small Kubernetes objects, connected by labels and selectors.</li>
+      <li>The task execution role, Fargate, and Secrets Manager injection have no clean match. Each splits into parts that you assemble.</li>
+      <li>Extendable controllers, namespaces, labels as wiring, and custom resources have no ECS equivalent at all.</li>
+      <li>Everything goes through the API server. etcd stores it, controllers react, the scheduler places Pods, and the kubelet runs them.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m0-l2" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (44)</summary>
+      <p><strong>Amazon ECS Developer Guide</strong>, Amazon Web Services, docs.aws.amazon.com.</p>
+      <ul>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/Welcome.html">What is Amazon Elastic Container Service?</a> ECS as a fully managed service.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">Amazon ECS clusters</a>. A cluster as a logical grouping, and Fargate pricing by task.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html">Amazon ECS task definitions</a>. Task definitions, tasks, and services.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/standalone-tasks.html">Amazon ECS standalone tasks</a>. Run-once work.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-networking-awsvpc.html">Allocate a network interface for an Amazon ECS task</a>. The awsvpc network mode.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">Amazon ECS services</a>. The service scheduler and <code>desiredCount</code>.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-revision.html">Amazon ECS service revisions</a>. What a revision records, and rollback.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Use Service Connect to connect Amazon ECS services with short names</a>. The per-task proxy, and Service Connect namespaces.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb.html">Use an Application Load Balancer for Amazon ECS</a>. ECS registering tasks with a target group.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">Amazon ECS task IAM role</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_execution_IAM_role.html">Amazon ECS task execution IAM role</a>. Image pulls, logs, and secrets.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html">Pass sensitive data to an Amazon ECS container</a>. Injection from Secrets Manager and Parameter Store.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tasks-scheduled-eventbridge-scheduler.html">Using Amazon EventBridge Scheduler to schedule Amazon ECS tasks</a>. Schedule types and the execution role.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html">Architect for AWS Fargate for Amazon ECS</a>. No servers to manage, and per-task isolation.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/capacity-launch-type-comparison.html">Amazon ECS launch types and capacity providers</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html">Send Amazon ECS logs to CloudWatch</a>. The awslogs driver.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html">Automatically scale your Amazon ECS service</a>. Scaling types and CloudWatch metrics.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-with-cloudformation.html">Using Amazon ECS with AWS CloudFormation</a> and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tutorial-ecs-web-server-cdk.html">Creating Amazon ECS resources using the AWS CDK</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-using-tags.html">Tagging Amazon ECS resources</a>. What tags are for.</li>
+      </ul>
+      <p><strong>Other AWS guides</strong>, Amazon Web Services, docs.aws.amazon.com. Used where the ECS guide hands off to another service.</p>
+      <ul>
+        <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html">Target groups for your Application Load Balancers</a> and <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html">Listener rules for your Application Load Balancer</a>. Elastic Load Balancing User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html">What is Amazon EKS?</a> AWS manages the control plane.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">EKS Pod Identity</a>. Mapping an IAM role to a service account.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/create-node-role.html">Amazon EKS node IAM role</a>. The kubelet's permission to pull from ECR.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/manage-secrets.html">Use AWS Secrets Manager secrets with Amazon EKS Pods</a>. The provider for the Secrets Store CSI Driver.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">EKS Auto Mode</a>, <a href="https://docs.aws.amazon.com/eks/latest/userguide/fargate.html">AWS Fargate on EKS</a>, and <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">Gateway API in EKS Auto Mode</a>.</li>
+      </ul>
+      <p><strong>Kubernetes documentation</strong>, The Kubernetes Authors, kubernetes.io.</p>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/architecture/">Cluster Architecture</a> and <a href="https://kubernetes.io/docs/concepts/overview/components/">Kubernetes Components</a>. The control plane, nodes, and each component's job.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/architecture/controller/">Controllers</a> and <a href="https://kubernetes.io/docs/concepts/extend-kubernetes/operator/">Operator pattern</a>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pods</a>. Pods, Pod templates, static Pods, and not creating Pods directly.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a> and <a href="https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/">ReplicaSet</a>. Replicas, revisions, and rollback.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a> and <a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Jobs</a>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/">Services, Load Balancing, and Networking</a>, <a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>, <a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlices</a>, and <a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS for Services and Pods</a>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">Gateway API</a> and <a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/security/service-accounts/">Service Accounts</a> and <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The kubelet pulling images, and <code>imagePullSecrets</code>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a>. How Secrets are used and stored.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/architecture/nodes/">Nodes</a>, <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/">Kubernetes Scheduler</a>, <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/">Assigning Pods to Nodes</a>, and <a href="https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/">Node Autoscaling</a>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/cluster-administration/logging/">Logging Architecture</a>. kubectl logs, and no native log storage.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a>. Metric targets and metrics-server.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/object-management/">Kubernetes Object Management</a>. Declarative configuration with kubectl apply.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>, <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/">Labels and Selectors</a>, and <a href="https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/">Custom Resources</a>.</li>
+      </ul>
+      <p><strong>Others.</strong></p>
+      <ul>
+        <li><a href="https://gateway-api.sigs.k8s.io/docs/concepts/api-overview/">Gateway API Overview</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. The three kinds and who owns each.</li>
+        <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. Helm Authors, helm.sh. Releases, upgrade, and rollback.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/intro">What is Terraform</a>. HashiCorp, developer.hashicorp.com.</li>
+        <li><a href="https://www.cncf.io/training/certification/kcna/">Kubernetes and Cloud Native Associate (KCNA)</a>. Cloud Native Computing Foundation, cncf.io. Exam domains and weights, read 2026-12-24.</li>
+      </ul>
+      <p>Links checked 2026-12-24. Which Kubernetes object counts as "closest" to an ECS concept is this course's own mapping. The cncf.io page is outside the course's usual doc sites, because it's the only official source for the exam's domains.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-01-tools.html">← Tools, and your uninstall list</a>
+      <a class="btn" href="lesson-03-local-cluster.html">A local cluster that answers a request →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  /* Storage goes through LK8S. If course.js didn't load, the page still works and just forgets. */
+  var store = window.LK8S || { read: function (key, fallback) { return fallback; }, write: function () {} };
+
+  /* The map. Every panel is plain HTML in the page. The script only shows one at a time. */
+  var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-map]"));
+  var panels = Array.prototype.slice.call(document.querySelectorAll("#map-panels [data-panel]"));
+  var seen = store.read("m0_map_seen", []);
+
+  function select(id, record) {
+    buttons.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-map") === id ? "true" : "false"); });
+    panels.forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== id; });
+    if (record && seen.indexOf(id) === -1) {
+      seen.push(id);
+      store.write("m0_map_seen", seen);
+    }
+    var n = buttons.filter(function (b) { return seen.indexOf(b.getAttribute("data-map")) !== -1; }).length;
+    el("map-seen").textContent = n === buttons.length ? "✓ You've opened all " + buttons.length + " entries." : "Opened " + n + " of " + buttons.length + " entries.";
+  }
+
+  buttons.forEach(function (b) {
+    b.addEventListener("click", function () { select(b.getAttribute("data-map"), true); });
+  });
+  select("service", true);
+
+  /* Control plane walkthrough */
+  var STEPS = [
+    ["kubectl → API server", "kubectl reads your file and sends the Deployment to the API server. The API server is the only component you ever talk to."],
+    ["API server → etcd", "The API server checks that the object is valid, then stores it in etcd. At this point kubectl prints \"created\" and returns. Nothing is running yet."],
+    ["Controller manager", "The Deployment controller sees a Deployment with no ReplicaSet, and creates one. The ReplicaSet controller sees too few Pods, and creates Pod objects. They're records in the API so far, not containers."],
+    ["Scheduler", "The scheduler sees Pods with no node. It picks a node each one fits on, and writes that choice back through the API server."],
+    ["kubelet", "The kubelet on that node sees Pods assigned to it. It has the container runtime pull the image and start the containers, then reports their status back."],
+    ["Everyone, forever", "The Deployment's status now says the Pods are ready. The controllers keep watching. If a Pod disappears, step 3 happens again with nobody typing anything."]
+  ];
+  var at = 0;
+
+  function renderWalk() {
+    el("walk-step").textContent = (at + 1) + " of " + STEPS.length;
+    el("walk-who").textContent = STEPS[at][0];
+    el("walk-text").textContent = STEPS[at][1];
+    el("walk-back").disabled = at === 0;
+    el("walk-next").disabled = at === STEPS.length - 1;
+    var log = el("walk-log");
+    log.textContent = "";
+    for (var i = at; i >= 0; i--) {
+      var li = document.createElement("li");
+      li.textContent = (i + 1) + "  " + STEPS[i][0];
+      log.appendChild(li);
+    }
+  }
+
+  el("walk-next").addEventListener("click", function () {
+    if (at < STEPS.length - 1) at++;
+    renderWalk();
+    if (at === STEPS.length - 1) el("walk-reset").focus();
+  });
+  el("walk-back").addEventListener("click", function () {
+    if (at > 0) at--;
+    renderWalk();
+    if (at === 0) el("walk-next").focus();
+  });
+  el("walk-reset").addEventListener("click", function () { at = 0; renderWalk(); el("walk-next").focus(); });
+  renderWalk();
+
+  /* Check-in */
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

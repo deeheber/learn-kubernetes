@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upgrades, and break and fix · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 5 · Team-ready</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 5</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 5 · Lesson 5</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Upgrades, and break and fix</h1>
+    <p>Clusters age. This lesson covers how versions move, what an upgrade does to your Pods, and the one object that keeps the app up while nodes are replaced. Then a lab: a teammate's tool gets Forbidden.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>This is the last lesson of Module 5. The repo has team access, a pipeline, a GitOps option, and autoscaling. One job is left that every team with a cluster has: keeping it current without taking the app down. Then you close the module with a break-and-fix lab on RBAC.</p>
+      <p>The hands-on parts run on kind and cost nothing. The EKS upgrade itself is explained, not run. This course's cluster is already on the newest version EKS offers, so there's nothing to upgrade to yet.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>State the version skew rules for <code>kubectl</code> and nodes, and check them on a cluster.</li>
+      <li>Explain EKS standard and extended support, and what a forgotten cluster costs.</li>
+      <li>Describe an EKS upgrade through Terraform, and what Auto Mode does to nodes afterwards.</li>
+      <li>Add a PodDisruptionBudget, watch it refuse an eviction, and say why two replicas matter.</li>
+      <li>Fix a Forbidden error for a ServiceAccount with the smallest possible change.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#skew">Versions and skew</a></li>
+        <li><a href="#lifecycle">How long EKS supports a version</a></li>
+        <li><a href="#upgrade">Upgrading the cluster with Terraform</a></li>
+        <li><a href="#nodes">What happens to your nodes</a></li>
+        <li><a href="#pdb">PodDisruptionBudgets, and why two replicas</a></li>
+        <li><a href="#apis">Deprecated APIs, charts, and the app</a></li>
+        <li><a href="#lab">Break and fix: Forbidden</a></li>
+        <li><a href="#cleanup">Clean up, and staging</a></li>
+        <li><a href="#interview">Module 5 interview questions</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="skew">Versions and skew</h2>
+    <p>A Kubernetes version looks like <code>1.37.0</code>. The middle number is the minor version, and it's the one that matters for upgrades. Start by asking your kind cluster what it's running.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl --context kind-scores version</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Client Version: v1.36.1
+Kustomize Version: v5.8.1
+Server Version: v1.37.0</code></pre>
+      <p class="code-block__note">Real output from the test machine. Yours may differ.</p>
+    </figure>
+
+    <p>The client is 1.36 and the server is 1.37. They don't match, and that's allowed. The <a href="https://kubernetes.io/releases/version-skew-policy/">version skew policy</a> says how far apart parts of a cluster may be. Two rules cover most of what you'll need:</p>
+    <ul>
+      <li><strong><code>kubectl</code></strong> is supported within one minor version of the API server, older or newer.</li>
+      <li><strong>The kubelet</strong> on a node must not be newer than the API server. It may be up to three minor versions older.</li>
+    </ul>
+    <p>The second rule gives upgrades their order: control plane first, then nodes. It also means nodes can lag for a while, and nothing breaks.</p>
+
+    <h2 id="lifecycle">How long EKS supports a version</h2>
+    <p>You can't stay on a version forever. EKS gives each minor version <a href="https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html">14 months of standard support, then 12 months of extended support</a>. The difference is the price of the control plane.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Support tier</th><th>Control plane price</th><th>When</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Tier">Standard</td><td data-label="Price">$0.10 per cluster per hour</td><td data-label="When">The first 14 months after EKS releases the version</td></tr>
+          <tr><td data-label="Tier">Extended</td><td data-label="Price">$0.60 per cluster per hour</td><td data-label="When">The next 12 months</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Prices are from the <a href="https://aws.amazon.com/eks/pricing/">EKS pricing page</a> on 2026-12-24. For version 1.37, which this course uses, the release calendar on that date shows standard support ending December 1, 2027 and extended support ending December 1, 2028. The EKS console words the first date as November 30, 2027, the last day of standard support.</p>
+    <p>Two details make this a team problem. By default a cluster's upgrade policy lets it <a href="https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html">roll into extended support on its own</a>, so a forgotten cluster starts costing six times as much for its control plane with no action from anyone. And when extended support ends, EKS upgrades the cluster for you, ready or not.</p>
+    <p>So a team needs an owner and a calendar entry for upgrades. That's the non-technical half of this lesson.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>The ECS equivalent is Fargate <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-maintenance.html">task retirement</a>: AWS replaces the host under your tasks on its schedule, and the service starts new ones. An ECS cluster itself has no version for you to upgrade.</p>
+      <p>The habit that protects you is the same in both places. Run at least two copies, and make sure the app shuts down cleanly when asked.</p>
+    </aside>
+
+    <h2 id="upgrade">Upgrading the cluster with Terraform</h2>
+    <p>The cluster's version is one variable. Module 4's cluster module has <code>kubernetes_version</code> with a default of <code>"1.37"</code>, and passes it to the EKS module. To upgrade one environment, set it for that environment.</p>
+
+    <figure class="code-block" data-lang="diff">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · project/infra/envs/staging/main.tf (an example, not run)</span>
+      </header>
+      <pre><code>  module "cluster" {
+    source = "../../modules/cluster"
+  
+    environment           = "staging"
+<span class="diff-add">+   kubernetes_version    = "1.38"</span>    vpc_cidr              = "10.10.0.0/16"
+    alert_email           = var.alert_email
+    github_subject_prefix = var.github_subject_prefix
+  }</code></pre>
+    </figure>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Not run</span>
+      <p>On 2026-12-24, 1.37 is the newest version EKS offers, so this upgrade couldn't be run for the course and no output is shown. The diff passes <code>terraform validate</code>. The steps below are from the EKS User Guide. When 1.38 arrives on EKS, this section is your checklist.</p>
+    </aside>
+
+    <p>The order of work, from the <a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">EKS update guide</a>:</p>
+    <ol>
+      <li><strong>Read the upgrade insights.</strong> EKS scans each cluster for things that would break on the next version, such as use of APIs that are going away. More on this below.</li>
+      <li><strong>Go one minor version at a time.</strong> From 1.37 you can only go to 1.38. Skipping isn't allowed.</li>
+      <li><strong>Staging first.</strong> Setting the version per environment is what makes that possible. Prod follows once staging has run for a while.</li>
+      <li><strong>Read the plan, then apply.</strong> You're looking for a change to the cluster's version and nothing you didn't expect. If the plan wants to destroy something, stop.</li>
+      <li><strong>Check afterwards.</strong> Server version, nodes, and the smoke test you'd run after any deploy.</li>
+    </ol>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/, for when there's a version to move to</span>
+      </header>
+      <pre><code class="language-bash">aws eks list-insights --region us-west-2 --cluster-name scores-staging
+
+terraform -chdir=infra/envs/staging plan -var region=us-west-2
+make up ENV=staging
+
+kubectl version
+kubectl get nodes</code></pre>
+      <p class="code-block__note">Not run for this course. make up applies the Terraform, as it did in Module 4.</p>
+    </figure>
+
+    <p>During the control plane update the API stays reachable. EKS <a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">does a rolling update of the API server instances</a>. Your Pods keep running throughout, because they don't depend on the API server to serve traffic.</p>
+    <p>If it goes badly, EKS lets you <a href="https://docs.aws.amazon.com/eks/latest/userguide/rollback-cluster.html">roll a cluster back to the previous minor version within 7 days</a> of an in-place upgrade. Treat that as a safety net. The plan is still staging first.</p>
+    <p>After the upgrade, update <code>kubectl</code> on your machine too, so it stays within one minor version of the server.</p>
+
+    <h2 id="nodes">What happens to your nodes</h2>
+    <p>On most clusters, upgrading nodes is a second project. With EKS Auto Mode it isn't yours. After the control plane upgrade, Auto Mode <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-upgrade.html">marks the existing nodes as drifted and replaces them</a> with nodes on the new version.</p>
+    <p>Replacing a node means moving your Pods. Auto Mode starts a new node, asks the old one's Pods to leave, and the Deployment's controller creates replacements elsewhere. This is the reconciliation loop from Module 1 doing exactly what it did when you deleted a Pod by hand.</p>
+    <p>The same page has a detail that matters even if you never upgrade: the maximum node lifetime is 21 days. Auto Mode replaces every node at that age regardless. So on this cluster, every Pod gets moved at least every three weeks. An app that can't survive losing a node will find out soon.</p>
+
+    <h2 id="pdb">PodDisruptionBudgets, and why two replicas</h2>
+    <p>"Asks the Pods to leave" has a name: eviction. It's a <a href="https://kubernetes.io/docs/concepts/workloads/pods/disruptions/">voluntary disruption</a>, meaning something chose to do it, as opposed to a node dying. For voluntary disruptions you get a say.</p>
+    <p>A <a href="https://kubernetes.io/docs/tasks/run-application/configure-pdb/">PodDisruptionBudget</a>, PDB for short, tells the cluster how many Pods of an app may be down at once on purpose. Add one to your chart for the api. Create <code>project/chart/score-tracker/templates/pdb.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/chart/score-tracker/templates/pdb.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code>{{- $name := include "st.name" (dict "root" . "part" "api") -}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "api") | nindent 4 }}
+spec:
+  # At most one api Pod may be evicted at a time, whatever the replica count.
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "st.selector" (dict "root" . "part" "api") | nindent 6 }}</code></pre>
+    </figure>
+
+    <p>It uses the same helpers as the rest of your chart, so the selector matches the api Pods and nothing else. <code>maxUnavailable: 1</code> means: evict one at a time, and wait for its replacement to be Ready before taking the next. If you get stuck, the reference copy is under <code>solutions/module-05-team-ready/chart/</code>.</p>
+    <p>Try it on kind. Set up the <code>team-a</code> namespace again with the file from Lesson 1, then install the chart there.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the repo root</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl config current-context    # should print kind-scores
+
+kubectl apply -f project/cluster-setup/rbac/team-a.yaml
+kubectl -n team-a create secret generic postgres \
+  --from-literal=password="$(openssl rand -hex 16)"
+read -rs FEED_KEY        # paste the key, then press Enter. Nothing is shown.
+kubectl -n team-a create secret generic feed --from-literal=key="$FEED_KEY"
+unset FEED_KEY
+
+helm install scores project/chart/score-tracker -n team-a --set gateway.enabled=false --wait
+kubectl -n team-a get pdb scores-api</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, Helm's notes trimmed</span>
+      </header>
+      <pre><code>NAME         MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+scores-api   N/A             1                 1                     38s</code></pre>
+    </figure>
+
+    <p><code>ALLOWED DISRUPTIONS</code> is the live answer: with both api Pods Ready, one may be evicted right now.</p>
+    <p>Now do what a node replacement does. <code>kubectl delete pod</code> won't show you this, because a plain delete ignores budgets. Evictions go through the <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/">Eviction API</a>. This small function calls it for one Pod, and the loop tries to evict both api Pods back to back.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">evict() {
+  printf '{"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"%s","namespace":"team-a"}}' "$1" |
+    kubectl create --raw "/api/v1/namespaces/team-a/pods/$1/eviction" -f -
+  echo
+}
+
+for p in $(kubectl -n team-a get pods -l app.kubernetes.io/name=api \
+    -o jsonpath='{.items[*].metadata.name}'); do
+  evict "$p"
+done
+
+kubectl -n team-a get pdb scores-api</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Success","code":201}
+Error from server (TooManyRequests): Cannot evict pod as it would violate the pod's disruption budget.
+
+NAME         MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+scores-api   N/A             1                 0                     38s</code></pre>
+    </figure>
+
+    <p>The first eviction succeeded. The second was refused, and the message says why: it would violate the disruption budget. The docs describe this as a <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/">429 Too Many Requests response</a>, and whatever is draining the node waits and tries again. Fifteen seconds later on the test cluster:</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a get pods -l app.kubernetes.io/name=api
+kubectl -n team-a get pdb scores-api</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                          READY   STATUS    RESTARTS   AGE
+scores-api-676bbb74b5-9tbct   1/1     Running   0          16s
+scores-api-676bbb74b5-pj5kg   1/1     Running   0          54s
+
+NAME         MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+scores-api   N/A             1                 1                     54s</code></pre>
+    </figure>
+
+    <p>The replacement is Ready, and the budget allows one disruption again. At no point were there zero api Pods serving.</p>
+
+    <h3>Why two replicas matter</h3>
+    <p>A budget can only protect what exists. Work through the one-replica case:</p>
+    <ul>
+      <li><strong>One replica, <code>maxUnavailable: 1</code>.</strong> The only Pod may be evicted. The app is down until its replacement is Ready.</li>
+      <li><strong>One replica, <code>minAvailable: 1</code>.</strong> The only Pod may never be evicted. Now the node can't be drained. On Auto Mode, a PDB <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-upgrade.html">delays eviction only up to the node's termination grace period</a>, 24 hours by default, and then the Pod is deleted anyway.</li>
+      <li><strong>Two replicas, <code>maxUnavailable: 1</code>.</strong> One moves while the other serves. This is the first setup where a node replacement costs you nothing.</li>
+    </ul>
+    <p>That's why the chart has defaulted to <code>api.replicas: 2</code> since Module 3, and why the HPA's minimum is 2. The budget also needs the readiness probe from Module 1 to be honest. "Wait for the replacement to be Ready" only helps if Ready means it can serve.</p>
+    <p>A PDB doesn't cover everything. It has no say when a node fails outright, and it doesn't limit your own rollouts. A Deployment's rolling update follows its own <code>maxUnavailable</code> setting.</p>
+
+    <h2 id="apis">Deprecated APIs, charts, and the app</h2>
+    <p>The upgrade risk that bites most often is a manifest that uses an API version the new release no longer serves. Every object you've written starts with an <code>apiVersion</code>, and beta versions get removed on a published schedule. The <a href="https://kubernetes.io/docs/reference/using-api/deprecation-guide/">deprecated API migration guide</a> lists each removal by release.</p>
+    <p>Your chart uses only stable versions: <code>apps/v1</code>, <code>batch/v1</code>, <code>autoscaling/v2</code>, <code>policy/v1</code>, <code>gateway.networking.k8s.io/v1</code>. Stable versions aren't on that list. Third-party charts are where to look.</p>
+    <p>You have two ways to check before an upgrade:</p>
+    <ul>
+      <li><strong>EKS upgrade insights.</strong> EKS <a href="https://docs.aws.amazon.com/eks/latest/userguide/cluster-insights.html">scans the cluster for deprecated API use</a> and refreshes the results every 24 hours. That's the <code>aws eks list-insights</code> command above. The same page notes a gap: the checks cover built-in APIs, not versions of custom resources.</li>
+      <li><strong>Render and read.</strong> <code>helm template</code> your charts and search the output for <code>apiVersion</code> lines with <code>beta</code> in them. It's low-tech, and it works on any cluster.</li>
+    </ul>
+    <p>Helm adds one trap of its own. A release remembers the manifests it installed. If one of them used an API that's since been removed, <a href="https://helm.sh/docs/topics/kubernetes_apis/"><code>helm upgrade</code> can fail</a> even after you've fixed the chart. The cure is to update charts before the cluster upgrade, not after.</p>
+
+    <h3>Everything else that has a version</h3>
+    <p>The cluster is one of several things a team keeps current. Each has its own pace:</p>
+    <ul>
+      <li><strong>Add-ons and third-party charts.</strong> metrics-server, Argo CD if you run it. Pin their versions, as you did, and check each one supports the new Kubernetes version before the cluster moves.</li>
+      <li><strong>Your chart.</strong> A chart change is a <a href="https://helm.sh/docs/helm/helm_upgrade/"><code>helm upgrade</code></a>, the same as Module 3. It rolls out like any Deployment change and rolls back with <code>helm rollback</code>.</li>
+      <li><strong>Your app.</strong> A new image is a new digest, deployed by the pipeline from Lesson 2 or a pull request from Lesson 3.</li>
+    </ul>
+    <p>Keep those three kinds of change in separate deploys. When something breaks after an upgrade, "we changed one thing" is the fastest route to the cause.</p>
+
+    <hr class="divider">
+
+    <h2 id="lab">Break and fix: Forbidden</h2>
+    <p>This is the module's closing lab. A teammate runs a small dashboard as the <code>viewer</code> ServiceAccount from Lesson 1. They message you: "It lists Pods fine, but it can't show logs. Can you make me an admin on team-a so I can get on with it?"</p>
+    <p>Instead of doing that, find out exactly what's missing and grant only that. The namespace from the last section already has everything you need.</p>
+
+    <h3>1. Reproduce it as them</h3>
+    <p>Don't debug permissions as yourself. You're an admin on kind, so everything works for you. Use <code>--as</code> to make the call with their identity.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">SA=system:serviceaccount:team-a:viewer
+
+kubectl -n team-a get pods --as=$SA
+kubectl -n team-a logs deployment/scores-api --tail=3 --as=$SA</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, from a second test run, so the Pod names differ from the ones above</span>
+      </header>
+      <pre><code>NAME                          READY   STATUS    RESTARTS   AGE
+scores-api-676bbb74b5-25jkj   1/1     Running   0          7s
+scores-api-676bbb74b5-q9cw2   1/1     Running   0          7s
+scores-postgres-0             1/1     Running   0          7s
+
+Error from server (Forbidden): deployments.apps "scores-api" is forbidden: User "system:serviceaccount:team-a:viewer" cannot get resource "deployments" in API group "apps" in the namespace "team-a"</code></pre>
+    </figure>
+
+    <h3>2. Read the error</h3>
+    <p>A Forbidden message has a fixed shape, and every part is useful. Take it apart before you do anything else.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Part of the message</th><th>What it tells you</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Part"><code>Forbidden</code></td><td data-label="Meaning">Authentication worked. The API server knows who this is. Authorization said no.</td></tr>
+          <tr><td data-label="Part"><code>User "system:serviceaccount:team-a:viewer"</code></td><td data-label="Meaning">The identity that was checked. Confirm it's the one you expected.</td></tr>
+          <tr><td data-label="Part"><code>cannot get</code></td><td data-label="Meaning">The verb.</td></tr>
+          <tr><td data-label="Part"><code>resource "deployments" in API group "apps"</code></td><td data-label="Meaning">The resource and its group. These two go straight into a Role rule.</td></tr>
+          <tr><td data-label="Part"><code>in the namespace "team-a"</code></td><td data-label="Meaning">The scope. A Role in this namespace can fix it.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>This first error isn't about logs. <code>kubectl logs deployment/NAME</code> first reads the Deployment to find its Pods, and <code>viewer</code> can't read Deployments. Ask for logs the other way, by label, which only needs Pods.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a logs -l app.kubernetes.io/name=api --tail=3 --as=$SA</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error from server (Forbidden): pods "scores-api-676bbb74b5-q9cw2" is forbidden: User "system:serviceaccount:team-a:viewer" cannot get resource "pods/log" in API group "" in the namespace "team-a"</code></pre>
+    </figure>
+
+    <p>This error is the real gap. The resource is <code>pods/log</code>, not <code>pods</code>. Logs are a <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">subresource</a>, and RBAC treats a subresource as its own thing. Permission to read Pods doesn't include their logs.</p>
+
+    <h3>3. Confirm with can-i</h3>
+    <p>List what this identity can do in the namespace.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl auth can-i --list -n team-a --as=$SA</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, trimmed to the resource rows</span>
+      </header>
+      <pre><code>Resources                                       Non-Resource URLs                      Resource Names   Verbs
+selfsubjectreviews.authentication.k8s.io        []                                     []               [create]
+selfsubjectaccessreviews.authorization.k8s.io   []                                     []               [create]
+selfsubjectrulesreviews.authorization.k8s.io    []                                     []               [create]
+pods                                            []                                     []               [get list watch]
+clustertrustbundles.certificates.k8s.io         []                                     []               [get list watch]</code></pre>
+      <p class="code-block__note">The rows not shown are non-resource URLs such as /healthz and /version, which every authenticated identity can read.</p>
+    </figure>
+
+    <p>Only one line is a permission someone granted: <code>pods</code>, <code>get list watch</code>. That's the Role you wrote in Lesson 1, and nothing else. Now ask the specific question. There's a trap in how you ask it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl auth can-i get pods/log -n team-a --as=$SA
+kubectl auth can-i get pods --subresource=log -n team-a --as=$SA</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>yes
+no</code></pre>
+    </figure>
+
+    <p>Those are two answers to what looks like one question. <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/"><code>kubectl auth can-i</code></a> reads <code>pods/log</code> as a resource and a name: "can I get the Pod called log?" That's a yes, and it's the wrong question. For a subresource, use <code>--subresource</code>. The second answer is the true one.</p>
+    <p>When <code>can-i</code> and a real error disagree, believe the error.</p>
+
+    <h3>4. Make the smallest change</h3>
+    <p>You've seen two Forbidden errors. That doesn't mean two grants. Ask what the tool needs:</p>
+    <ul>
+      <li><strong>Logs.</strong> Yes, that's the request. It needs <code>get</code> on <code>pods/log</code>.</li>
+      <li><strong>Deployments.</strong> No. The tool can select Pods by label, which it's already allowed to do. Changing one flag in the tool beats widening a Role.</li>
+    </ul>
+    <p>Edit <code>project/cluster-setup/rbac/team-a.yaml</code> and add one rule to the <code>pod-reader</code> Role.</p>
+
+    <figure class="code-block" data-lang="diff">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · project/cluster-setup/rbac/team-a.yaml</span>
+      </header>
+      <pre><code>  rules:
+    - apiGroups: [""]
+      resources: ["pods"]
+      verbs: ["get", "list", "watch"]
+<span class="diff-add">+   - apiGroups: [""]</span><span class="diff-add">+     resources: ["pods/log"]</span><span class="diff-add">+     verbs: ["get"]</span></code></pre>
+    </figure>
+
+    <p>The group and resource came straight from the error message. If you get stuck, the finished Role is in <code>solutions/module-05-team-ready/rbac/pod-reader-with-logs.yaml</code>. Apply the file and ask again.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f project/cluster-setup/rbac/team-a.yaml
+
+kubectl auth can-i get pods --subresource=log -n team-a --as=$SA
+kubectl -n team-a logs -l app.kubernetes.io/name=api --tail=3 --prefix --as=$SA</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, the apply lines trimmed</span>
+      </header>
+      <pre><code>yes
+
+[pod/scores-api-676bbb74b5-25jkj/api] api listening on 8080 for league pwhl
+[pod/scores-api-676bbb74b5-q9cw2/api] api listening on 8080 for league pwhl</code></pre>
+    </figure>
+
+    <h3>5. Check what's still closed</h3>
+    <p>A permission fix has two halves. The thing that should work now works. Then check the things that should still fail.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl auth can-i list secrets -n team-a --as=$SA
+kubectl auth can-i delete pods -n team-a --as=$SA
+kubectl -n team-a logs deployment/scores-api --tail=3 --as=$SA</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>no
+no
+Error from server (Forbidden): deployments.apps "scores-api" is forbidden: User "system:serviceaccount:team-a:viewer" cannot get resource "deployments" in API group "apps" in the namespace "team-a"</code></pre>
+    </figure>
+
+    <p>Secrets are closed, deletes are closed, and the Deployment shortcut still fails, on purpose. Reply to your teammate with the working command and one sentence on why they didn't need admin.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">What the quick fixes would have cost</span>
+      <p>Binding <code>viewer</code> to the built-in <code>admin</code> role would have closed the ticket in ten seconds. It would also have let a dashboard read every Secret in the namespace, delete workloads, and hand out permissions to others.</p>
+      <p>The built-in <code>view</code> role is a fair answer if the tool is meant to show the whole namespace. It's still much more than "logs". The method matters more than this one fix: read the error, name the verb and resource, grant that.</p>
+    </aside>
+
+    <h2 id="cleanup">Clean up, and staging</h2>
+    <p>Remove the lab from kind. Deleting the namespace also removes the Postgres volume.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm uninstall scores -n team-a
+kubectl delete namespace team-a</code></pre>
+    </figure>
+
+    <p>Keep <code>pdb.yaml</code> in your chart and the extra rule in <code>team-a.yaml</code>. The PDB ships with the next deploy to any environment.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Tear down now or keep it running</span>
+      <p>This lesson didn't need AWS. If your staging environment is still up from Lesson 2, it's still costing about $0.30 an hour, about $7 a day.</p>
+      <p>Module 6 uses staging again. If you're carrying straight on, keep it. If you're stopping for the day, run <code>make down ENV=staging</code> from <code>project/</code> and bring it back with <code>make up ENV=staging</code> next time.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="interview">Module 5 interview questions</h2>
+    <p>Six questions that cover the module, phrased the way they get asked. Answer each one out loud before you reveal the points. Aim for about a minute each.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="iv-title">
+      <p class="tool-frame__title">
+        <span id="iv-title">Interview drill</span>
+        <span class="tag" id="iv-count"></span>
+      </p>
+      <p class="pull-quote" id="iv-q"></p>
+      <div class="btn-row">
+        <button class="btn btn--primary" type="button" id="iv-show" aria-expanded="false" aria-controls="iv-a">Show what a good answer covers</button>
+        <button class="btn" type="button" id="iv-prev">Previous</button>
+        <button class="btn" type="button" id="iv-next">Next question</button>
+      </div>
+      <div id="iv-a" role="region" aria-live="polite" hidden>
+        <ul id="iv-points"></ul>
+        <p class="tool-frame__status" id="iv-where"></p>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>If one of these was hard, the last line of each answer says which lesson to reread.</p>
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones on this lesson.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. Your cluster's API server is on 1.37. Which of these is outside the version skew policy?</legend>
+        <label><input type="radio" name="q1" value="a"> <span><code>kubectl</code> 1.36 on your laptop.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>A node whose kubelet is on 1.38.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>A node whose kubelet is on 1.35.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. A kubelet must not be newer than the API server. That&#x27;s why the control plane upgrades first." data-wrong="Not quite. kubectl may be one minor version either side, and a kubelet may be up to three older. What may it never be?"></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. An app runs one replica with a PDB of <code>minAvailable: 1</code>. A node replacement tries to evict its Pod. What happens?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The eviction is refused, so the node can't drain until something gives.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The PDB starts a second replica first, then allows the eviction.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The eviction goes ahead, because PDBs only apply to Deployments with two or more replicas.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. A PDB never creates Pods. With one replica it can only block. Two replicas is what lets one move safely." data-wrong="Not quite. A PDB only answers yes or no to an eviction. It doesn&#x27;t create anything."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. A ServiceAccount gets: <code>cannot get resource "pods/log" in API group "" in the namespace "team-a"</code>. What's the smallest fix?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Bind the ServiceAccount to the <code>admin</code> ClusterRole in <code>team-a</code>.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Add <code>list</code> to the verbs on <code>pods</code>.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Add a rule to its Role: core API group, resource <code>pods/log</code>, verb <code>get</code>.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The error names the verb, the resource, and the group. The rule is those three, and nothing more." data-wrong="Not quite. The message tells you the exact verb and resource that were refused. Grant that."></p>
+      </fieldset>
+
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Your team inherits an EKS cluster that's two minor versions behind. What do you do in the first week?" Answer in under two minutes, without notes. Cover what you'd check, the order you'd upgrade in, and what protects the app while nodes are replaced. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Skew rules: <code>kubectl</code> within one minor version of the API server. Kubelets never newer, and up to three older. Control plane first, then nodes.</li>
+      <li>EKS supports a version for 14 months, then 12 more at six times the control plane price, then upgrades it for you. Someone has to own the calendar.</li>
+      <li>An EKS upgrade is one Terraform variable, one minor version at a time, staging first, after reading the upgrade insights.</li>
+      <li>Auto Mode replaces nodes after an upgrade, and at 21 days old regardless. Every Pod gets moved regularly.</li>
+      <li>A PodDisruptionBudget limits how many Pods are down on purpose at once. It only helps with two or more replicas and an honest readiness probe.</li>
+      <li>Removed API versions are the usual upgrade breakage. Check with upgrade insights and by rendering your charts, before the upgrade.</li>
+      <li>For a Forbidden error: reproduce with <code>--as</code>, read the verb, resource, group, and namespace from the message, confirm with <code>can-i</code>, and grant exactly that.</li>
+      <li>Subresources such as <code>pods/log</code> need their own rule, and <code>can-i</code> needs <code>--subresource</code> to check them.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m5-l5" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (10)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/releases/version-skew-policy/">Version Skew Policy</a>. The Kubernetes Authors, kubernetes.io. The kubectl and kubelet rules, and upgrade order.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html">Understand the Kubernetes version lifecycle on EKS</a>. Amazon Web Services, EKS User Guide. Standard and extended support, the release calendar, and the default upgrade policy.</li>
+        <li><a href="https://aws.amazon.com/eks/pricing/">Amazon EKS pricing</a>. Amazon Web Services. Control plane price for standard and extended support, read on 2026-12-24.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">Update existing cluster to new Kubernetes version</a>. Amazon Web Services, EKS User Guide. The upgrade steps, one minor version at a time, and Auto Mode considerations.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-upgrade.html">Update the Kubernetes version of an EKS Auto Mode cluster</a>. Amazon Web Services, EKS User Guide. Drifted nodes, disruption controls, the 24 hour grace period, and the 21 day node lifetime.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/cluster-insights.html">Prepare for Kubernetes version upgrades with cluster insights</a>. Amazon Web Services, EKS User Guide. Upgrade insights, the refresh interval, and the custom resource gap.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/disruptions/">Disruptions</a>. The Kubernetes Authors, kubernetes.io. Voluntary and involuntary disruptions, and how budgets work.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/run-application/configure-pdb/">Specifying a Disruption Budget for your Application</a>. The Kubernetes Authors, kubernetes.io. <code>minAvailable</code> and <code>maxUnavailable</code>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/">API-initiated Eviction</a>. The Kubernetes Authors, kubernetes.io. The Eviction API and its 429 response.</li>
+        <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>. The Kubernetes Authors, kubernetes.io. Rules, subresources, and the built-in roles.</li>
+      </ul>
+      <p>Also linked: <a href="https://docs.aws.amazon.com/eks/latest/userguide/rollback-cluster.html">Roll back a cluster to a previous Kubernetes version</a> (EKS User Guide); <a href="https://kubernetes.io/docs/reference/using-api/deprecation-guide/">Deprecated API Migration Guide</a> and <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/">kubectl auth can-i</a> (kubernetes.io); <a href="https://helm.sh/docs/topics/kubernetes_apis/">Deprecated Kubernetes APIs</a> and <a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a> (helm.sh); <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-maintenance.html">Task retirement and maintenance for AWS Fargate</a> (ECS Developer Guide). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-05-team-ready/lesson-04-metrics-logs-autoscaling.html">← Metrics, logs, and autoscaling</a>
+      <a class="btn" href="../module-06-promotion/lesson-01-prod-cluster.html">Module 6 · A prod cluster from the same module →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  var QUESTIONS = [
+    { q: "How would you give a second team access to your cluster without making them admins?",
+      points: [
+        "A namespace per team or app is the boundary.",
+        "A RoleBinding in that namespace to a built-in ClusterRole such as edit or view, bound to a group, not to individuals.",
+        "On EKS, an access entry maps their IAM role to that group, or an access policy is scoped to the namespace.",
+        "A ResourceQuota and LimitRange so one team can't use the whole cluster.",
+        "Check it with kubectl auth can-i and --as before telling them it works."
+      ], where: "Lesson 1" },
+    { q: "Your CI needs to deploy to EKS. How does it authenticate, and what stops another repository from doing the same?",
+      points: [
+        "No stored AWS keys. The job asks GitHub for a short-lived OIDC token and exchanges it for an IAM role.",
+        "The role's trust policy checks the token's audience and its sub claim.",
+        "The sub condition names one repository and one environment, so forks, other repos, and other branches don't match.",
+        "The role gets into the cluster through an access entry scoped to the app's namespace.",
+        "A GitHub Environment adds required reviewers in front of the job."
+      ], where: "Lesson 2" },
+    { q: "What's the difference between push-based and pull-based deployment? When would you pick each?",
+      points: [
+        "Push: a pipeline outside the cluster holds credentials and runs helm upgrade.",
+        "Pull: an agent in the cluster, such as Argo CD, reads the desired state from Git and reconciles.",
+        "Pull keeps cluster credentials inside the cluster and can revert drift. It's also one more system to run.",
+        "With pull, a deploy or a promotion is a reviewed change to a file, and Git history is the audit trail.",
+        "Small team, few clusters: push is fine. Many clusters, or audit requirements: pull earns its cost."
+      ], where: "Lesson 3" },
+    { q: "An HPA isn't scaling a Deployment under load. What do you check?",
+      points: [
+        "kubectl describe hpa: read the conditions and events first.",
+        "Targets showing unknown means no metrics: is metrics-server running?",
+        "Does the container set a CPU request? Utilization is a percentage of the request.",
+        "Is it already at maxReplicas? Look for ScalingLimited.",
+        "Is the bottleneck somewhere the HPA doesn't scale, such as the database?",
+        "New Pods stuck Pending is a node capacity problem, not an HPA problem."
+      ], where: "Lesson 4" },
+    { q: "How do you upgrade a Kubernetes cluster without taking the app down?",
+      points: [
+        "One minor version at a time, staging before prod.",
+        "Check for removed API versions first, in your charts and third-party ones.",
+        "Control plane first, then nodes. Kubelets may be older than the API server, never newer.",
+        "Nodes get replaced, so Pods get evicted: at least two replicas, a PodDisruptionBudget, real readiness probes.",
+        "Verify afterwards with a smoke test, and know the rollback window."
+      ], where: "This lesson" },
+    { q: "A ServiceAccount gets a Forbidden error. Walk me through how you'd handle it.",
+      points: [
+        "Forbidden means authentication passed and authorization failed.",
+        "Read the message: identity, verb, resource, API group, namespace.",
+        "Reproduce it with --as, and list what the identity can do with can-i --list.",
+        "Watch for subresources such as pods/log. They need their own rule.",
+        "Grant exactly that verb on that resource in a Role. Don't reach for admin.",
+        "Confirm the fix, then confirm what should still be denied."
+      ], where: "This lesson and Lesson 1" }
+  ];
+  var i = 0;
+
+  function show(open) {
+    el("iv-a").hidden = !open;
+    el("iv-show").setAttribute("aria-expanded", open ? "true" : "false");
+    el("iv-show").textContent = open ? "Hide the answer" : "Show what a good answer covers";
+  }
+
+  function render() {
+    var item = QUESTIONS[i];
+    el("iv-count").textContent = "Question " + (i + 1) + " of " + QUESTIONS.length;
+    el("iv-q").textContent = item.q;
+    var ul = el("iv-points");
+    ul.textContent = "";
+    item.points.forEach(function (p) {
+      var li = document.createElement("li");
+      li.textContent = p;
+      ul.appendChild(li);
+    });
+    el("iv-where").textContent = "Covered in: " + item.where + ".";
+    show(false);
+  }
+
+  el("iv-show").addEventListener("click", function () { show(el("iv-a").hidden); });
+  el("iv-next").addEventListener("click", function () { i = (i + 1) % QUESTIONS.length; render(); });
+  el("iv-prev").addEventListener("click", function () { i = (i + QUESTIONS.length - 1) % QUESTIONS.length; render(); });
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "\u2713 " : "\u2715 ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

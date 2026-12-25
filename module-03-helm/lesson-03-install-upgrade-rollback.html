@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install, upgrade, rollback · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 3 · Helm</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 3</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 3 · Lesson 3</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Install, upgrade, rollback</h1>
+    <p>You've spent two lessons rendering YAML. Now it goes into a cluster as a release, with a history. You'll install it, upgrade it, break it on purpose, and find out that rolling back has a trap in it.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>The chart in <code>project/chart/score-tracker/</code> renders cleanly, and <code>values-local.yaml</code> sits next to it. Your kind cluster still runs the Module 2 manifests in the <code>scores</code> namespace. Leave them there. The Helm release gets its own namespace, <code>tracker</code>. Keep <code>sudo cloud-provider-kind</code> running in its own terminal so the Gateway gets an address.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Install a chart into a clean namespace and explain what <code>--wait</code> waits for.</li>
+      <li>Read a release with <code>helm list</code>, <code>helm history</code>, and <code>helm get values</code>.</li>
+      <li>Say where Helm keeps release state, and show it.</li>
+      <li>Diagnose a failed upgrade and roll back to the right revision.</li>
+      <li>Compare Helm's rollback with the ECS deployment circuit breaker.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#prepare">Prepare the namespace</a></li>
+        <li><a href="#install">Install, and wait</a></li>
+        <li><a href="#story">The install that could never finish</a></li>
+        <li><a href="#inspect">Read the release</a></li>
+        <li><a href="#state">Where Helm keeps release state</a></li>
+        <li><a href="#upgrade">A good upgrade</a></li>
+        <li><a href="#failed">A failed upgrade</a></li>
+        <li><a href="#rollback">Rollback, and its trap</a></li>
+        <li><a href="#auto">Rolling back automatically</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="prepare">Prepare the namespace</h2>
+    <p>The chart expects two Secrets to exist already: <code>postgres</code> and <code>feed</code>. That was the deal you made in Lesson 2. Create the namespace and both Secrets. The feed key is copied straight from your Module 2 namespace, so it never appears on screen.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl create namespace tracker
+kubectl -n tracker create secret generic postgres \
+  --from-literal=password="$(openssl rand -hex 16)"
+kubectl -n tracker create secret generic feed \
+  --from-literal=key="$(kubectl -n scores get secret feed -o jsonpath='{.data.key}' | base64 -d)"</code></pre>
+    </figure>
+
+    <p>One more file before installing. Helm prints <a href="https://helm.sh/docs/chart_template_guide/notes_files/"><code>templates/NOTES.txt</code></a> after an install or upgrade. It's a template like any other, so it can use the release name. Use it to tell the next person what to do first.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">go template · templates/NOTES.txt</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code>{{ .Release.Name }} is installed in namespace {{ .Release.Namespace }}.
+
+The page stays empty until the worker has run once. To run both jobs now:
+
+  kubectl -n {{ .Release.Namespace }} create job first-scores --from=cronjob/{{ include "st.name" (dict "root" . "part" "scores") }}
+  kubectl -n {{ .Release.Namespace }} create job first-standings --from=cronjob/{{ include "st.name" (dict "root" . "part" "standings") }}
+{{ if .Values.gateway.enabled }}
+Find the address to open:
+
+  kubectl -n {{ .Release.Namespace }} get gateway {{ include "st.name" (dict "root" . "part" "gateway") }}
+{{ end }}</code></pre>
+    </figure>
+
+    <h2 id="install">Install, and wait</h2>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/chart</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm install scores score-tracker -n tracker --wait --timeout 3m</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME: scores
+LAST DEPLOYED: Thu Dec 24 12:52:20 2026
+NAMESPACE: m3-lab
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+NOTES:
+scores is installed in namespace m3-lab.
+
+The page stays empty until the worker has run once. To run both jobs now:
+
+  kubectl -n m3-lab create job first-scores --from=cronjob/scores-scores
+  kubectl -n m3-lab create job first-standings --from=cronjob/scores-standings</code></pre>
+      <p class="code-block__note">Real output, Helm 4.3.3. It came from a check run in a namespace named <code>m3-lab</code> with the Gateway switched off. Yours says <code>tracker</code> and ends with the Gateway lines from <code>NOTES.txt</code>.</p>
+    </figure>
+
+    <p><a href="https://helm.sh/docs/helm/helm_install/"><code>helm install</code></a> takes a release name and a chart. Three flags matter here.</p>
+    <ul>
+      <li><code>-n tracker</code> is the namespace the release lives in. Helm doesn't create it unless you add <code>--create-namespace</code>.</li>
+      <li><code>--wait</code> makes Helm stay until the objects it created are ready: Deployments have their Pods available, the StatefulSet is up. Without it, Helm 4 returns as soon as the API server has accepted the objects, and <code>STATUS: deployed</code> only means "sent".</li>
+      <li><code>--timeout 3m</code> is how long <code>--wait</code> is allowed to take. The default is five minutes.</li>
+    </ul>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">New in Helm 4</span>
+      <p><code>--wait</code> now takes a strategy. On its own it means <code>watcher</code>, which uses <a href="https://helm.sh/docs/overview/">a status library called kstatus</a> to judge readiness. Leave the flag off and the <a href="https://helm.sh/docs/helm/helm_install/">default is <code>hookOnly</code></a>, which waits only for hooks. Helm 4 also <a href="https://helm.sh/docs/overview/">installs new releases with server-side apply</a>. If you read older posts about Helm 3, those two details differ.</p>
+    </aside>
+
+    <p>Now check what's running.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker get pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>scores-api-676bbb74b5-jw4hs   1/1   Running   0     6s
+scores-api-676bbb74b5-x24ht   1/1   Running   0     6s
+scores-postgres-0             1/1   Running   0     6s</code></pre>
+      <p class="code-block__note">Real output from the project's test run, header row trimmed. All three were ready six seconds after Helm returned, because Helm had waited for them.</p>
+    </figure>
+
+    <p>Follow the notes Helm printed: get the Gateway's address, then ask the api for games.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker get gateway scores-gateway
+curl http://&lt;gateway-address&gt;/api/games</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="json">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>{"finals":[],"upcoming":[]}</code></pre>
+      <p class="code-block__note">Real output, before the worker has run. An empty but valid answer.</p>
+    </figure>
+
+    <p>The next section comes back to that empty answer. For now, run the two <code>kubectl create job</code> commands from the notes to fill the database, and reload the page in a browser.</p>
+
+    <h2 id="story">The install that could never finish</h2>
+    <p>This chart didn't pass <code>--wait</code> the first time it was tested. Here's the real output from that run.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · the first attempt, before the fix</span>
+      </header>
+      <pre><code>$ helm install scores score-tracker -n tracker --wait --timeout 3m
+Error: INSTALLATION FAILED: resource Deployment/tracker/scores-api not ready. status: InProgress, message: Available: 0/2</code></pre>
+      <p class="code-block__note">Real output from the project's test run.</p>
+    </figure>
+
+    <p>Nothing was crashing. The api Pods were running. They just never became Ready. The cause was the readiness check itself. At that point <code>/readyz</code> returned ready only if the worker's tables existed in the database.</p>
+    <p>Follow the chain on a fresh install:</p>
+    <ol>
+      <li>The tables are created by the worker.</li>
+      <li>The worker is a CronJob. It hasn't run yet, and its first scheduled run could be hours away.</li>
+      <li>So the api is never Ready, <code>--wait</code> never sees an available Deployment, and the install times out.</li>
+    </ol>
+    <p>With plain <code>kubectl apply</code> in Module 2 nobody noticed, because you created the first jobs by hand a few seconds later. <code>--wait</code> made the hidden ordering dependency visible.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ The fix</span>
+      <p>Readiness now checks one thing: the database answers. An api with no data yet is still able to serve, and it says so with <code>{"finals":[],"upcoming":[]}</code>. The rule to take away: a readiness probe should test what this Pod needs in order to serve, never whether some other workload has done its job.</p>
+    </aside>
+
+    <h2 id="inspect">Read the release</h2>
+    <p>Three commands tell you what Helm thinks is installed.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm list -n tracker
+helm history scores -n tracker
+helm get values scores -n tracker</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME  	NAMESPACE	REVISION	UPDATED                            	STATUS  	CHART              	APP VERSION
+scores	tracker  	1       	2026-12-24 12:04:47.53488 -0800 PST	deployed	score-tracker-0.1.0	0.1.0
+
+REVISION	UPDATED                 	STATUS  	CHART              	APP VERSION	DESCRIPTION
+1       	Thu Dec 24 12:04:47 2026	deployed	score-tracker-0.1.0	0.1.0      	Install complete
+
+USER-SUPPLIED VALUES:
+null</code></pre>
+      <p class="code-block__note">Real output from the project's test run.</p>
+    </figure>
+
+    <ul>
+      <li><a href="https://helm.sh/docs/helm/helm_list/"><code>helm list</code></a> shows one row per release, with its current revision. Like <code>kubectl</code>, it only looks in the namespace you name.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_history/"><code>helm history</code></a> shows every revision of one release. This is the command you'll lean on when something fails.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_get_values/"><code>helm get values</code></a> shows only what you overrode. <code>null</code> means you passed nothing, so everything is a chart default. Add <code>--all</code> to see the full merged set.</li>
+    </ul>
+    <p>There's also <a href="https://helm.sh/docs/helm/helm_get_manifest/"><code>helm get manifest</code></a>, which prints the exact YAML Helm sent for a revision. It's the answer to "what did we deploy?" without needing the chart source.</p>
+
+    <h2 id="state">Where Helm keeps release state</h2>
+    <p>Helm has no server and no database. The history lives in your cluster, as <a href="https://helm.sh/docs/topics/advanced/">Secrets in the release's namespace</a>. That's the default storage backend, and it can be changed with the <code>HELM_DRIVER</code> environment variable.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker get secret -l owner=helm --show-labels</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                           TYPE                 DATA   AGE   LABELS
+sh.helm.release.v1.scores.v1   helm.sh/release.v1   1      11s   modifiedAt=1798145551,name=scores,owner=helm,status=deployed,version=1</code></pre>
+      <p class="code-block__note">Real output from the check run.</p>
+    </figure>
+
+    <p>One Secret per revision, named after the release and the revision number. It holds the rendered manifest, the chart, and the values you supplied. That has three practical consequences.</p>
+    <ul>
+      <li><strong>Anyone with your kubeconfig sees the same history.</strong> The state travels with the cluster, with no local state file to share or lock.</li>
+      <li><strong>Reading releases means reading Secrets.</strong> Whoever can read Secrets in the namespace can read every value ever passed. That's one more reason no password went into values.</li>
+      <li><strong>History is capped.</strong> Helm keeps <a href="https://helm.sh/docs/helm/helm_upgrade/">ten revisions per release by default</a> (<code>--history-max</code>) and prunes older ones.</li>
+    </ul>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In CloudFormation terms</span>
+      <p>A release is the closest thing Kubernetes tooling has to a <a href="https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/stacks.html">stack</a>: a named set of objects, created and removed together, with a record of each change. The difference is where the record lives. CloudFormation keeps stack state in the AWS service. Helm keeps it in the cluster it describes, so deleting the namespace deletes the history too.</p>
+    </aside>
+
+    <h2 id="upgrade">A good upgrade</h2>
+    <p>Apply the two-team values file from Lesson 2.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/chart</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade scores score-tracker -n tracker -f values-local.yaml --wait
+helm get values scores -n tracker
+kubectl -n tracker get rs</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · trimmed to the last two commands</span>
+      </header>
+      <pre><code>USER-SUPPLIED VALUES:
+league:
+  followedTeams: SEA,BOS
+
+NAME                    DESIRED   CURRENT   READY   AGE
+scores-api-56677f784b   2         2         2       2s
+scores-api-676bbb74b5   0         0         0       22s</code></pre>
+      <p class="code-block__note">Real output from the check run.</p>
+    </figure>
+
+    <p>The only thing that changed was one line in a ConfigMap. And yet there's a new ReplicaSet, two seconds old, and the first one is scaled to zero. That's the <code>checksum/config</code> annotation from Lesson 2 doing its job: the config hash changed, so the Pod template changed, so the Deployment rolled.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ An upgrade doesn't remember your last flags</span>
+      <p>Each <code>helm upgrade</code> starts again from the chart defaults plus whatever you pass this time. Run the next upgrade without <code>-f values-local.yaml</code> and <code>followedTeams</code> goes back to <code>SEA</code>. There's a <a href="https://helm.sh/docs/helm/helm_upgrade/"><code>--reuse-values</code></a> flag, but it hides what's deployed inside the cluster. This course passes the values file every time, so the file in Git is the whole truth.</p>
+    </aside>
+
+    <h2 id="failed">A failed upgrade</h2>
+    <p>Now break it. Ask for an image tag that doesn't exist, and give Helm 45 seconds to wait.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · this is meant to fail</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade scores score-tracker -n tracker -f values-local.yaml \
+  --set image.tag=9.9.9 --wait --timeout 45s</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error: UPGRADE FAILED: resource Deployment/tracker/scores-api not ready. status: InProgress, message: Updated: 1/2
+context deadline exceeded</code></pre>
+      <p class="code-block__note">Real output from the project's test run.</p>
+    </figure>
+
+    <p>Helm tells you which object wasn't ready and that time ran out. It doesn't tell you why. For that you go back to the Module 1 tools.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker get pods
+kubectl -n tracker get events --field-selector reason=Failed --sort-by=.lastTimestamp
+helm history scores -n tracker</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · Pods, then one event, then history (long lines trimmed)</span>
+      </header>
+      <pre><code>NAME                          READY   STATUS             RESTARTS   AGE
+scores-api-56677f784b-mxtx5   1/1     Running            0          47s
+scores-api-56677f784b-pr85p   1/1     Running            0          46s
+scores-api-85cfb6659d-bsxsf   0/1     ImagePullBackOff   0          45s
+scores-postgres-0             1/1     Running            0          67s
+
+Warning   Failed   pod/scores-api-85cfb6659d-whs4s   Failed to pull image "score-api:9.9.9": [trimmed] pull access denied, repository does not exist or may require authorization
+
+REVISION	UPDATED                 	STATUS    	CHART              	APP VERSION	DESCRIPTION
+1       	Thu Dec 24 12:52:20 2026	superseded	score-tracker-0.1.0	0.1.0      	Install complete
+2       	Thu Dec 24 12:52:40 2026	deployed  	score-tracker-0.1.0	0.1.0      	Upgrade complete
+3       	Thu Dec 24 12:52:42 2026	failed    	score-tracker-0.1.0	0.1.0      	Upgrade "scores" failed: resource Deployment/[trimmed]</code></pre>
+      <p class="code-block__note">Real output from the check run. The event line is from a second run of the same failure, so its Pod name differs.</p>
+    </figure>
+
+    <p>Three things to read off that.</p>
+    <ul>
+      <li><strong>The app is still up.</strong> The two old Pods are still <code>Running</code> and Ready. A rolling update doesn't remove old Pods until new ones are ready, exactly as in Module 2.</li>
+      <li><strong>The cause is in the event.</strong> The node couldn't pull <code>score-api:9.9.9</code>.</li>
+      <li><strong>Helm did not undo anything.</strong> Revision 3 is <code>failed</code>, and the broken Pod is still there trying. Revision 2 still says <code>deployed</code>: it's the last one that worked.</li>
+    </ul>
+    <p>A failed upgrade leaves the cluster half-changed and waits for you to decide.</p>
+
+    <h2 id="rollback">Rollback, and its trap</h2>
+    <p><a href="https://helm.sh/docs/helm/helm_rollback/"><code>helm rollback RELEASE REVISION</code></a> re-applies the manifest stored for that revision. What happens depends on which revision number you pass. Step through the history from the project's test run and watch what each command did.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="hist-title">
+      <p class="tool-frame__title">
+        <span id="hist-title">Release history, step by step</span>
+        <span class="tag">Replay of a real run</span>
+      </p>
+      <div class="btn-row">
+        <button class="btn" type="button" id="hist-prev">← Back</button>
+        <span class="stepper">step <output id="hist-step">1</output> of 5</span>
+        <button class="btn btn--primary" type="button" id="hist-next">Next →</button>
+      </div>
+      <ul class="event-log" id="hist-cmd" aria-label="The command that was run"></ul>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Revision</th><th>Status</th><th>Description</th></tr></thead>
+          <tbody id="hist-rows"></tbody>
+        </table>
+      </div>
+      <p class="tool-frame__status" id="hist-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Step 3 is the trap. Rolling back to revision 2 sounds like "undo". But revision 2 <em>was</em> the failed upgrade. Helm re-applied the bad image tag, waited, and failed again. Here's that moment from the test run.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · rolling back to the failed revision</span>
+      </header>
+      <pre><code>$ helm rollback scores 2 -n tracker --wait
+context deadline exceeded
+
+REVISION	STATUS  	DESCRIPTION
+1       	deployed	Install complete
+2       	failed  	Upgrade "scores" failed: resource Deployment/tracker/scores-api not ready. [trimmed]
+3       	failed  	Release "scores" failed: resource Deployment/tracker/scores-api not ready. [trimmed]</code></pre>
+      <p class="code-block__note">Real output from the project's test run. Date and chart columns removed to fit.</p>
+    </figure>
+
+    <aside class="callout callout--danger">
+      <span class="callout__label">✕ Leaving the revision off doesn't save you</span>
+      <p>With no number, <code>helm rollback</code> goes to <a href="https://helm.sh/docs/helm/helm_rollback/">the previous revision</a>, which is the one just before the current one, whatever its status. On the check run, after two failures in a row, a bare <code>helm rollback scores</code> rolled "back" to a failed revision and failed a third time. Always name the revision.</p>
+    </aside>
+
+    <h3>The procedure that works</h3>
+    <ol>
+      <li>Run <code>helm history</code>.</li>
+      <li>Find the newest revision whose status is <code>deployed</code> or <code>superseded</code>. Those are the ones that worked.</li>
+      <li>Roll back to that number, with <code>--wait</code>.</li>
+    </ol>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · use the revision number from your own history</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm history scores -n tracker
+helm rollback scores 2 -n tracker --wait
+kubectl -n tracker get pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Rollback was a success! Happy Helming!
+scores-api-644848d7c-mfzp6    0/1   Terminating   0     5m56s
+scores-api-676bbb74b5-jw4hs   1/1   Running       0     6m19s
+scores-api-676bbb74b5-x24ht   1/1   Running       0     6m19s</code></pre>
+      <p class="code-block__note">Real output from the project's test run, where the good revision was 1. The broken Pod is being removed. The two good Pods were never touched.</p>
+    </figure>
+
+    <p>Look at your history again. The rollback is a <em>new</em> revision at the end, described as <code>Rollback to 2</code>. Nothing was erased. History only moves forward, which is what you want from an audit trail.</p>
+
+    <h3>What rollback doesn't cover</h3>
+    <p>It restores Kubernetes objects to an earlier manifest. It knows nothing about what your app did while the newer version ran. If a release changed a database schema, rolling the chart back doesn't change it back. That's the same limit you already work with on ECS, and it's why many teams prefer to fix the values and upgrade again when they can.</p>
+
+    <h2 id="auto">Rolling back automatically</h2>
+    <p>In a pipeline nobody is watching, you want the failed upgrade undone for you. Helm 4 calls the flag <code>--rollback-on-failure</code>. It's the <a href="https://helm.sh/docs/overview/">new name for Helm 3's <code>--atomic</code></a>, and it turns <code>--wait</code> on by itself.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · fails, then cleans up after itself</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade scores score-tracker -n tracker -f values-local.yaml \
+  --set image.tag=9.9.9 --rollback-on-failure --timeout 45s
+helm history scores -n tracker --max 3</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · long lines trimmed</span>
+      </header>
+      <pre><code>Error: UPGRADE FAILED: release scores failed, and has been rolled back due to rollback-on-failure being set: resource Deployment/[trimmed] not ready. status: InProgress, message: Updated: 1/2
+context deadline exceeded
+
+REVISION	UPDATED                 	STATUS    	CHART              	APP VERSION	DESCRIPTION
+8       	Thu Dec 24 12:56:00 2026	superseded	score-tracker-0.1.0	0.1.0      	Rollback to 4
+9       	Thu Dec 24 12:56:01 2026	failed    	score-tracker-0.1.0	0.1.0      	Upgrade "scores" failed: [trimmed]
+10      	Thu Dec 24 12:56:46 2026	deployed  	score-tracker-0.1.0	0.1.0      	Rollback to 8</code></pre>
+      <p class="code-block__note">Real output from the check run, which had been through more failures than yours. Your revision numbers will be lower.</p>
+    </figure>
+
+    <p>The command still exits with an error, so a pipeline still goes red. But the release is back on the last good revision, and Helm picked that revision correctly.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>The closest match is a service deployment with the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">deployment circuit breaker</a> and its rollback option: when new tasks can't reach a steady state, ECS returns the service to the last completed deployment. <code>--rollback-on-failure</code> gives you that outcome.</p>
+      <p>Where it differs: the circuit breaker runs inside ECS, so it works even if nobody is connected. Helm's wait runs in the <code>helm</code> process on your laptop or CI runner. Kill that process halfway and nothing rolls back. And a plain Deployment never rolls itself back. It just keeps the old Pods and keeps trying the new ones.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Leave it running</span>
+      <p>Keep the <code>scores</code> release in <code>tracker</code>. Lesson 4 scales it and installs a second release next to it. If you want the cluster quiet until then, <code>helm history</code> should end on a <code>deployed</code> revision and <code>kubectl -n tracker get pods</code> should show nothing in <code>ImagePullBackOff</code>.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. <code>helm history</code> shows revision 4 <code>deployed</code>, 5 <code>failed</code>, 6 <code>failed</code>. Which command gets you back to a working release?</legend>
+        <label><input type="radio" name="q1" value="a"> <span><code>helm rollback scores</code>, because the default picks the last good revision.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span><code>helm rollback scores 4 --wait</code>, because 4 is the newest revision that worked.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span><code>helm rollback scores 5 --wait</code>, because 5 is the one before the current one.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Read the history, pick the newest deployed or superseded revision, and name it." data-wrong="Not quite. Rolling back to a failed revision re-applies the failure. Step through the history tool again."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. Where does Helm keep the record of a release and its revisions?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>In Secrets in the release's namespace, one per revision.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>In a state file on the machine that ran <code>helm install</code>.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>In a Helm server Pod running in <code>kube-system</code>.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. That's why anyone with access to the namespace sees the same history." data-wrong="Not quite. Helm has no server and no local state. Look at what kubectl get secret -l owner=helm printed."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. The first test install with <code>--wait</code> timed out with <code>Available: 0/2</code>, though no container crashed. What was wrong?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The timeout was too short for image pulls.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Helm 4 can't wait for Deployments.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>The api's readiness depended on tables that only the worker creates, and the worker hadn't run.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Readiness should test what the Pod needs to serve, not another workload's progress." data-wrong="Not quite. Reread the section about the install that could never finish."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"A Helm upgrade failed in production. Walk me through what you do." Answer in under two minutes: what state the cluster is in, how you find the cause, how you choose the revision, and what you'd change so the pipeline handles it next time.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li><code>helm install NAME CHART -n NS --wait</code> creates a release and stays until its workloads are ready. Without <code>--wait</code>, "deployed" only means the objects were accepted.</li>
+      <li><code>--wait</code> exposed a readiness probe that depended on another workload. Readiness should test only what this Pod needs.</li>
+      <li>Release state lives in Secrets in the release namespace, one per revision, ten kept by default.</li>
+      <li>An upgrade starts from chart defaults plus what you pass. Pass the values file every time.</li>
+      <li>A failed upgrade is not rolled back for you. Old Pods keep serving, and the failed revision stays in history.</li>
+      <li>Roll back to the newest <code>deployed</code> or <code>superseded</code> revision, by number. A rollback is a new revision.</li>
+      <li><code>--rollback-on-failure</code> does that automatically, as long as the <code>helm</code> process survives to do it.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m3-l3" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (10)</summary>
+      <ul>
+        <li><a href="https://helm.sh/docs/helm/helm_install/">helm install</a>. The Helm Authors, helm.sh. <code>--wait</code> strategies, <code>--timeout</code>, <code>--create-namespace</code>.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. The Helm Authors, helm.sh. <code>--reuse-values</code>, <code>--history-max</code>, <code>--rollback-on-failure</code>.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_rollback/">helm rollback</a>. The Helm Authors, helm.sh. Rolling back to a revision, and the default when none is given.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_history/">helm history</a>. The Helm Authors, helm.sh. Revisions and their statuses.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_list/">helm list</a> and <a href="https://helm.sh/docs/helm/helm_get_values/">helm get values</a>. The Helm Authors, helm.sh. Reading a release.</li>
+        <li><a href="https://helm.sh/docs/topics/advanced/">Advanced Helm Techniques</a>. The Helm Authors, helm.sh. Storage backends: Secrets by default, <code>HELM_DRIVER</code>.</li>
+        <li><a href="https://helm.sh/docs/overview/">Helm 4 Overview</a>. The Helm Authors, helm.sh. kstatus, server-side apply, and the renamed flags.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/notes_files/">Creating a NOTES.txt File</a>. The Helm Authors, helm.sh. Post-install notes as a template.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">How the Amazon ECS deployment circuit breaker detects failures</a>. Amazon Web Services, ECS Developer Guide. Automatic rollback to the last completed deployment.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. Rolling updates keep old Pods until new ones are ready.</li>
+      </ul>
+      <p>Also linked: <a href="https://helm.sh/docs/helm/helm_get_manifest/">helm get manifest</a> (helm.sh) and <a href="https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/stacks.html">CloudFormation stacks</a> (docs.aws.amazon.com). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-02-values-per-environment.html">← Values per environment</a>
+      <a class="btn" href="lesson-04-third-party-charts.html">Third-party charts, and two releases side by side →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var FAILED_UP = "Upgrade \"scores\" failed: Deployment not ready";
+  var FAILED_RB = "Release \"scores\" failed: Deployment not ready";
+  var STEPS = [
+    {
+      cmd: "helm install scores score-tracker -n tracker --wait --timeout 3m",
+      rows: [[1, "deployed", "Install complete"]],
+      msg: "✓ One revision, and it works."
+    },
+    {
+      cmd: "helm upgrade scores score-tracker -n tracker --set image.tag=9.9.9 --wait --timeout 45s",
+      rows: [[1, "deployed", "Install complete"], [2, "failed", FAILED_UP]],
+      msg: "✕ Revision 2 failed. Revision 1 still says deployed: it's the last one that worked."
+    },
+    {
+      cmd: "helm rollback scores 2 -n tracker --wait",
+      rows: [[1, "deployed", "Install complete"], [2, "failed", FAILED_UP], [3, "failed", FAILED_RB]],
+      msg: "✕ The trap. Revision 2 was the failure, so rolling back to it applied the bad image again."
+    },
+    {
+      cmd: "helm rollback scores 1 -n tracker --wait",
+      rows: [[1, "superseded", "Install complete"], [2, "failed", FAILED_UP], [3, "failed", FAILED_RB], [4, "deployed", "Rollback to 1"]],
+      msg: "✓ Rolled back to the last good revision. The rollback is itself a new revision, 4."
+    },
+    {
+      cmd: "helm upgrade scores score-tracker -n tracker -f values-two-teams.yaml --wait",
+      rows: [[1, "superseded", "Install complete"], [2, "failed", FAILED_UP], [3, "failed", FAILED_RB], [4, "superseded", "Rollback to 1"], [5, "deployed", "Upgrade complete"]],
+      msg: "✓ A good upgrade on top. Exactly one revision is deployed at any time."
+    }
+  ];
+  var at = 0;
+  var el = function (id) { return document.getElementById(id); };
+
+  function render() {
+    var step = STEPS[at];
+    el("hist-step").textContent = at + 1;
+    var cmd = el("hist-cmd");
+    cmd.textContent = "";
+    var li = document.createElement("li");
+    li.textContent = "$ " + step.cmd;
+    cmd.appendChild(li);
+    var body = el("hist-rows");
+    body.textContent = "";
+    step.rows.forEach(function (r) {
+      var tr = document.createElement("tr");
+      r.forEach(function (cell, i) {
+        var td = document.createElement("td");
+        if (i === 1) {
+          var mark = cell === "failed" ? "✕ " : cell === "deployed" ? "✓ " : "";
+          var strong = document.createElement(cell === "superseded" ? "span" : "strong");
+          strong.textContent = mark + cell;
+          td.appendChild(strong);
+        } else {
+          td.textContent = cell;
+        }
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+    el("hist-msg").textContent = step.msg;
+    el("hist-prev").disabled = at === 0;
+    el("hist-next").disabled = at === STEPS.length - 1;
+  }
+
+  el("hist-prev").addEventListener("click", function () {
+    if (at > 0) at--;
+    render();
+    if (at === 0) el("hist-next").focus();
+  });
+  el("hist-next").addEventListener("click", function () {
+    if (at < STEPS.length - 1) at++;
+    render();
+    if (at === STEPS.length - 1) el("hist-prev").focus();
+  });
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

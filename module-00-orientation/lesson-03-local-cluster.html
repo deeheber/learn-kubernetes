@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A local cluster that answers a request · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 0 · Orientation</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 3</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 0 · Lesson 3</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>A local cluster that answers a request</h1>
+    <p>Create a cluster, put a stock web server in it, and get one HTTP request from your Mac to a Pod through a Gateway. Every later lesson starts from this cluster.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 1 installed the tools. Lesson 2 mapped what you know from ECS onto Kubernetes. Now you run the real thing. Docker Desktop has to be open before you start.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Create, inspect, and rebuild a kind cluster named <code>scores</code>.</li>
+      <li>Say why this course uses kind, and what the other local options are for.</li>
+      <li>Explain why <code>sudo cloud-provider-kind</code> has to stay running, and what it adds to the cluster.</li>
+      <li>Diagnose a <code>no matches for kind</code> error, and fix it without touching your YAML.</li>
+      <li>Trace one request from <code>curl</code> to a Pod, hop by hop.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#flavors">Local Kubernetes, four ways</a></li>
+        <li><a href="#create">Create the cluster</a></li>
+        <li><a href="#look">Look around</a></li>
+        <li><a href="#workload">Run a web server</a></li>
+        <li><a href="#door">The door: Ingress or Gateway API</a></li>
+        <li><a href="#route">Write the Gateway and the route</a></li>
+        <li><a href="#lab">Break and fix: a kind the cluster doesn't know</a></li>
+        <li><a href="#send">Apply it and send the request</a></li>
+        <li><a href="#trace">Trace the request</a></li>
+        <li><a href="#rebuild">Rebuild in one command</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="flavors">Local Kubernetes, four ways</h2>
+    <p>You'll see four names for "Kubernetes on a laptop" in blog posts and job descriptions. They aren't interchangeable, so here's what each one is, in its own project's words.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Flavor</th><th>What it is</th><th>When people pick it</th></tr></thead>
+        <tbody>
+          <tr>
+            <td data-label="Flavor"><strong>kind</strong></td>
+            <td data-label="What it is">A tool that <a href="https://kind.sigs.k8s.io/">runs local clusters using Docker containers as nodes</a>. It sets each node up with <a href="https://kubernetes.io/docs/reference/setup-tools/kubeadm/">kubeadm</a>, the Kubernetes project's own tool for bootstrapping a cluster.</td>
+            <td data-label="When people pick it">It was built for testing Kubernetes itself, and the project says it also suits local development and CI.</td>
+          </tr>
+          <tr>
+            <td data-label="Flavor"><strong>minikube</strong></td>
+            <td data-label="What it is">A tool that <a href="https://minikube.sigs.k8s.io/docs/">sets up a local cluster on macOS, Linux, and Windows</a>. It can run the cluster <a href="https://minikube.sigs.k8s.io/docs/drivers/">as a VM, a container, or on bare metal</a>.</td>
+            <td data-label="When people pick it">The project says its focus is application developers and people new to Kubernetes. It has add-ons for installing common extras.</td>
+          </tr>
+          <tr>
+            <td data-label="Flavor"><strong>k3d / k3s</strong></td>
+            <td data-label="What it is"><a href="https://docs.k3s.io/">k3s</a> is a lightweight Kubernetes distribution shipped as a single binary, with sqlite3 as its default datastore. <a href="https://k3d.io/stable/">k3d</a> is a wrapper that runs k3s in Docker.</td>
+            <td data-label="When people pick it">k3s lists edge, IoT, and small ARM machines as its targets. k3d is for local development against k3s.</td>
+          </tr>
+          <tr>
+            <td data-label="Flavor"><strong>Docker Desktop's Kubernetes</strong></td>
+            <td data-label="What it is">A <a href="https://docs.docker.com/desktop/use-desktop/kubernetes/">Kubernetes server and client built into Docker Desktop</a>, switched on in its settings. It provisions the cluster with kubeadm or with kind.</td>
+            <td data-label="When people pick it">Docker Desktop is already there, and one cluster with no extra install is enough.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Why this course uses kind</h3>
+    <p>It's an engineering choice, and minikube would also have worked. Three reasons tipped it.</p>
+    <ul>
+      <li><strong>It's stock Kubernetes.</strong> kind installs the standard components with kubeadm. The control plane pieces from Lesson 2 are all there by name.</li>
+      <li><strong>A cluster is disposable.</strong> You create and delete one by name from the command line, so "start again from clean" is one command. You'll use it a lot.</li>
+      <li><strong>It has a Gateway API controller.</strong> <a href="https://github.com/kubernetes-sigs/cloud-provider-kind">cloud-provider-kind</a> gives kind the same Gateway objects you'll use on EKS. In the course's tested manifests, one line differs between the two.</li>
+    </ul>
+
+    <hr class="divider">
+
+    <h2 id="create">Create the cluster</h2>
+    <p>One command. The name matters, because every later lesson assumes it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kind create cluster --name scores</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Creating cluster "scores" ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ ✓ Preparing nodes 📦
+ ✓ Writing configuration 📜
+ ✓ Starting control-plane 🕹️
+ ✓ Installing CNI 🔌
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-scores"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-scores
+
+Have a nice day! 👋</code></pre>
+      <p class="code-block__note">Real output from kind 0.33.0 on 2026-12-24, from a scratch cluster with its name changed to <code>scores</code>. In-progress lines are trimmed. The sign-off line varies.</p>
+    </figure>
+
+    <p>This took 28 seconds in the course's test run, and 8 seconds on a later run with the node image already downloaded.</p>
+    <p>Read the output as a list of what a cluster needs. A node image, a node, the control plane, a network plugin (CNI), and a default way to provision storage. kind did all of it inside one container.</p>
+    <p>The line to remember is the context. <a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind names the kubectl context <code>kind-</code> plus the cluster name</a> and switches you to it.</p>
+
+    <h2 id="look">Look around</h2>
+    <p>Ask the cluster where it is, and then what it's made of.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl cluster-info --context kind-scores
+kubectl get nodes</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Kubernetes control plane is running at https://127.0.0.1:58438
+CoreDNS is running at https://127.0.0.1:58438/api/v1/namespaces/kube-system/services/kube-dns:dns/proxy
+
+To further debug and diagnose cluster problems, use 'kubectl cluster-info dump'.
+NAME                   STATUS     ROLES           AGE   VERSION
+scores-control-plane   NotReady   control-plane   4s    v1.37.0</code></pre>
+      <p class="code-block__note">Real output, four seconds after the cluster was created. Cluster name changed to <code>scores</code>. Your port number will differ.</p>
+    </figure>
+
+    <p>Two things to notice. The API server is on <code>127.0.0.1</code>. It's a port on your own machine, mapped into the container.</p>
+    <p>And the node says <code>NotReady</code>. That isn't a failure. A brand-new node reports <code>NotReady</code> until its setup finishes. Run the command again a few seconds later.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, 17 seconds later</span>
+      </header>
+      <pre><code>NAME                   STATUS   ROLES           AGE   VERSION
+scores-control-plane   Ready    control-plane   21s   v1.37.0</code></pre>
+    </figure>
+
+    <p>Status in Kubernetes is a snapshot. When something looks wrong in the first seconds, look again before you start fixing.</p>
+
+    <h3>The node is a container</h3>
+    <p>There's one node, and it's both the control plane and the place your Pods run. Ask Docker about it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">docker ps --filter name=scores --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAMES                  IMAGE                  STATUS
+scores-control-plane   kindest/node:v1.37.0   Up 6 seconds</code></pre>
+      <p class="code-block__note">Real output. Cluster name changed to <code>scores</code>.</p>
+    </figure>
+
+    <p>That one container is your whole cluster. Delete it and the cluster is gone, which is what makes the rebuild at the end of this lesson cheap.</p>
+
+    <h3>What's already inside</h3>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl get namespaces
+kubectl config current-context</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                 STATUS   AGE
+default              Active   4s
+kube-node-lease      Active   4s
+kube-public          Active   4s
+kube-system          Active   4s
+local-path-storage   Active   0s
+kind-scores</code></pre>
+      <p class="code-block__note">Real output. Context name changed to <code>kind-scores</code>.</p>
+    </figure>
+
+    <p>Your work goes in <code>default</code> for now. The control plane's own Pods are in <code>kube-system</code>. You saw that list in Lesson 2, and <code>kubectl -n kube-system get pods</code> shows it live.</p>
+    <p>If you have other clusters in your kubeconfig, add <code>--context kind-scores</code> to any command to be sure which one you're talking to. From Module 4 on you'll have an EKS context too, and this habit starts to matter.</p>
+
+    <hr class="divider">
+
+    <h2 id="workload">Run a web server</h2>
+    <p>The cluster needs something to serve. Make a scratch folder outside the repo, and save this as <code>web.yaml</code>. It's two objects: a Deployment that runs nginx twice, and a Service that gives those two Pods one name.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · web.yaml, first half</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web          # the Service finds Pods by this label
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.29
+          ports:
+            - containerPort: 80</code></pre>
+    </figure>
+
+    <p>That's the Deployment. Add the Service underneath, in the same file. The <code>---</code> line separates two objects.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · web.yaml, second half</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web              # same label as the Pods
+  ports:
+    - port: 80
+      targetPort: 80</code></pre>
+    </figure>
+
+    <p>Don't study it yet. Module 1 takes these two objects apart line by line. For now, the one idea to hold is the label: the Service doesn't list its Pods, it <a href="https://kubernetes.io/docs/concepts/services-networking/service/">selects them by label</a>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f web.yaml
+kubectl rollout status deployment/web
+kubectl get deployment,service,pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>deployment.apps/web created
+service/web created
+Waiting for deployment "web" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "web" rollout to finish: 1 of 2 updated replicas are available...
+deployment "web" successfully rolled out
+NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/web   2/2     2            2           5s
+
+NAME                 TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE
+service/kubernetes   ClusterIP   10.96.0.1      &lt;none&gt;        443/TCP   24s
+service/web          ClusterIP   10.96.21.180   &lt;none&gt;        80/TCP    5s
+
+NAME                      READY   STATUS    RESTARTS   AGE
+pod/web-c5748c689-74gqp   1/1     Running   0          5s
+pod/web-c5748c689-9hs4f   1/1     Running   0          5s</code></pre>
+      <p class="code-block__note">Real output, captured 2026-12-24. Your Pod names and cluster IP will differ.</p>
+    </figure>
+
+    <p>Two Pods are running. Look at the <code>web</code> Service: its type is <code>ClusterIP</code> and its external IP is <code>&lt;none&gt;</code>. A ClusterIP Service is <a href="https://kubernetes.io/docs/concepts/services-networking/service/">only reachable from within the cluster</a>. Your Mac is outside.</p>
+
+    <h3>Check the app from the inside first</h3>
+    <p>Before you build a door, prove there's something behind it. <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/"><code>kubectl port-forward</code></a> opens a temporary tunnel from a port on your Mac to the Service. Run it in one terminal and leave it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 1</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl port-forward service/web 8088:80</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">curl -s http://127.0.0.1:8088 | head -n 4</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · terminal 2</span>
+      </header>
+      <pre><code>&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;head&gt;
+&lt;title&gt;Welcome to nginx!&lt;/title&gt;</code></pre>
+      <p class="code-block__note">Real output, captured 2026-12-24.</p>
+    </figure>
+
+    <p>nginx answers. Stop the port-forward with <span class="kbd">Ctrl</span> + <span class="kbd">C</span>. It's a debugging tool, and it dies with your terminal. You'll use it again. When a request through the front door fails, it tells you whether the app or the door is broken.</p>
+
+    <h2 id="door">The door: Ingress or Gateway API</h2>
+    <p>Kubernetes has two APIs for letting HTTP traffic in from outside. You'll meet both in existing clusters, so know which is which.</p>
+    <ul>
+      <li><strong>Ingress</strong> is the older one. The Kubernetes docs now say the project <a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">recommends Gateway instead, and that the Ingress API is frozen</a>. It still works and it's still a stable API. It just won't gain features.</li>
+      <li><strong>Gateway API</strong> is the newer one. It splits the job into <a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">three kinds: GatewayClass, Gateway, and HTTPRoute</a>, so the people who run the load balancer and the people who own the routes can each manage their own part.</li>
+    </ul>
+
+    <h3>What happened to ingress-nginx</h3>
+    <p>Neither API does anything without a controller. For years the most common Ingress controller was ingress-nginx, a Kubernetes community project.</p>
+    <p>In November 2025 the Kubernetes project <a href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/">announced its retirement</a>: best-effort maintenance until March 2026, and after that no releases, no bug fixes, and no security updates. The <a href="https://github.com/kubernetes/ingress-nginx">project's repository</a> is now archived, and its README opens with the retirement notice.</p>
+    <p>The same announcement says existing deployments keep working and the install artifacts stay available. So you will find ingress-nginx in clusters you inherit. It just shouldn't go into anything new.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">What this course does</span>
+      <p>You build with Gateway API, on kind and on EKS. Ingress gets explained where it comes up, so you can read the ones already in existing clusters.</p>
+    </aside>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>A Gateway is the request for a load balancer, like the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb.html">Application Load Balancer in front of an ECS service</a>. An HTTPRoute is the <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html">listener rule</a>: conditions, and where to forward. A GatewayClass has no ECS twin. It names which controller builds the load balancer.</p>
+    </aside>
+
+    <h2 id="route">Write the Gateway and the route</h2>
+    <p>Save this next to <code>web.yaml</code> as <code>route.yaml</code>. Two more objects.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · route.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: web
+spec:
+  gatewayClassName: cloud-provider-kind   # which controller builds it
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web
+spec:
+  parentRefs:
+    - name: web          # attach to the Gateway above
+  rules:
+    - backendRefs:
+        - name: web      # send everything to the Service
+          port: 80</code></pre>
+    </figure>
+
+    <p>Read it top to bottom as a sentence. "I'd like a load balancer from the <code>cloud-provider-kind</code> class, listening for HTTP on port 80. Attach this route to it, and send every request to the Service named <code>web</code>."</p>
+    <p>The Gateway API docs describe the same split: a <a href="https://gateway-api.sigs.k8s.io/docs/concepts/api-overview/">Gateway requests a point where traffic comes in, and a route describes how that traffic maps to Services</a>.</p>
+
+    <hr class="divider">
+
+    <h2 id="lab">Break and fix: a kind the cluster doesn't know</h2>
+    <p>This is Module 0's lab. You're going to apply that file too early, on purpose, read the failure, find the cause, and fix it. You'll meet this exact error again, so meet it here first.</p>
+
+    <h3>1. Cause it</h3>
+    <p>Make sure <code>cloud-provider-kind</code> is <strong>not</strong> running yet. Then apply the file.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · this one fails</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f route.yaml</code></pre>
+    </figure>
+
+    <h3>2. Read the symptom</h3>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>resource mapping not found for name: "web" namespace: "" from "route.yaml": no matches for kind "Gateway" in version "gateway.networking.k8s.io/v1"
+ensure CRDs are installed first
+resource mapping not found for name: "web" namespace: "" from "route.yaml": no matches for kind "HTTPRoute" in version "gateway.networking.k8s.io/v1"
+ensure CRDs are installed first</code></pre>
+      <p class="code-block__note">Real output from a fresh kind cluster with cloud-provider-kind not running, captured 2026-12-24.</p>
+    </figure>
+
+    <p>Nothing was created. The error doesn't complain about your YAML. It says the cluster has no kind called <code>Gateway</code>. The second line names the missing piece: CRDs, the definitions that teach a cluster new kinds. Lesson 2 had them at the bottom of the map.</p>
+
+    <h3>3. Diagnose it</h3>
+    <p>Don't take the error's word for it. Ask the cluster what it knows.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl get gatewayclass
+kubectl api-resources --api-group=gateway.networking.k8s.io</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>error: the server doesn't have a resource type "gatewayclass"
+NAME   SHORTNAMES   APIVERSION   NAMESPACED   KIND</code></pre>
+      <p class="code-block__note">Real output from the same fresh cluster. The second command printed its header and no rows.</p>
+    </figure>
+
+    <p>That confirms the error. <code>kubectl api-resources</code> lists every kind the API server will accept, and this group is empty. Gateway API isn't built into Kubernetes. The docs call it <a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">an add-on</a>: its kinds have to be installed, and then a controller has to act on them.</p>
+
+    <h3 id="provider">4. Fix it: start cloud-provider-kind</h3>
+    <p>On kind, one program does both jobs. Open a new terminal that you can leave alone, and run this. It will ask for your Mac password.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · its own terminal, leave it running</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">sudo cloud-provider-kind</code></pre>
+      <p class="code-block__note">It prints log lines and doesn't return. That's correct. No output is shown here because it wasn't running during this lesson's capture.</p>
+    </figure>
+
+    <p><strong>Why it has to stay running.</strong> It isn't an installer. It's a controller that lives outside the cluster. Its <a href="https://github.com/kubernetes-sigs/cloud-provider-kind">README</a> says to run it in a terminal and keep it running, and that it watches all your kind clusters. Its Gateway API support is on by default.</p>
+    <p>So treat that terminal as part of your cluster. If a Gateway lesson stops working after you restart your Mac, look there first.</p>
+    <p><strong>Why it needs sudo.</strong> The README says that on macOS you must run it with <code>sudo</code>. The reason it gives is that the program needs permission to add IP addresses to network interfaces and to listen on privileged ports.</p>
+    <p>That's the price of a Gateway address your Mac can reach directly. You're trusting a Kubernetes SIG project with root for as long as it runs, so stop it with <span class="kbd">Ctrl</span> + <span class="kbd">C</span> when you're done for the day.</p>
+
+    <h3>5. Confirm the fix</h3>
+    <p>Ask the same question again, in your first terminal.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl get gatewayclass</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                  CONTROLLER                            ACCEPTED   AGE
+cloud-provider-kind   kind.sigs.k8s.io/gateway-controller   True       11s</code></pre>
+      <p class="code-block__note">Real output from the course's test run on the <code>scores</code> cluster, 2026-12-24.</p>
+    </figure>
+
+    <p>The resource type exists now, and there's one GatewayClass. <code>ACCEPTED True</code> means a controller has claimed it. Its name, <code>cloud-provider-kind</code>, is the one your Gateway asks for.</p>
+    <p>Before you apply for real, try a server-side dry run. It sends the file to the API server for validation <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/">without saving anything</a>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply --dry-run=server -f route.yaml</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>gateway.gateway.networking.k8s.io/web created (server dry run)
+httproute.gateway.networking.k8s.io/web created (server dry run)</code></pre>
+      <p class="code-block__note">Real output for this exact file, captured 2026-12-24 against the test run's <code>scores</code> cluster, which had the Gateway API kinds installed.</p>
+    </figure>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ What you just practiced</span>
+      <p>The same file on the same cluster got a different answer once the kinds were installed. "No matches for kind" means the cluster hasn't been taught that kind. The fix is to install what defines it, never to edit your YAML.</p>
+    </aside>
+
+    <h2 id="send">Apply it and send the request</h2>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f route.yaml
+kubectl wait --for=condition=Programmed gateway/web --timeout=120s
+kubectl get gateway,httproute</code></pre>
+    </figure>
+
+    <p><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/"><code>kubectl wait</code></a> blocks until the Gateway reports the condition <code>Programmed</code>, which is the controller saying the load balancer is built. Then the <code>ADDRESS</code> column has an IP. Put it in a variable and send the request.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">ADDRESS=$(kubectl get gateway web -o jsonpath='{.status.addresses[0].value}')
+echo $ADDRESS
+curl -s http://$ADDRESS/ | head -n 4</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl apply -f route.yaml
+gateway.gateway.networking.k8s.io/web created
+httproute.gateway.networking.k8s.io/web created
+
+$ kubectl wait --for=condition=Programmed gateway/web --timeout=120s
+gateway.gateway.networking.k8s.io/web condition met
+
+$ kubectl get gateway,httproute
+NAME                                    CLASS                 ADDRESS      PROGRAMMED   AGE
+gateway.gateway.networking.k8s.io/web   cloud-provider-kind   172.19.0.5   True         0s
+
+NAME                                      HOSTNAMES   AGE
+httproute.gateway.networking.k8s.io/web               0s
+
+$ echo $ADDRESS
+172.19.0.5
+
+$ curl -s http://$ADDRESS/ | head -n 4
+&lt;!DOCTYPE html&gt;
+&lt;html&gt;
+&lt;head&gt;
+&lt;title&gt;Welcome to nginx!&lt;/title&gt;</code></pre>
+      <p class="code-block__note">Real output for these exact files, captured 2026-12-24 on the course's test cluster. Your address will differ.</p>
+    </figure>
+
+    <p>Look for <code>condition met</code>, a Gateway with class <code>cloud-provider-kind</code>, an address on Docker's network, and <code>PROGRAMMED True</code>. The <code>curl</code> prints the same four lines of nginx's welcome page that the port-forward did.</p>
+    <p>That's the request this lesson set out to send. A request left your Mac, entered the cluster through a Gateway, and a Pod answered it.</p>
+
+    <h2 id="trace">Trace the request</h2>
+    <p>Five hops. Select each one to see what it is, how to look at it, and what you'd see if it were the broken one.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="trace-title">
+      <p class="tool-frame__title">
+        <span id="trace-title">One request, five hops</span>
+        <span class="tag">Clickable diagram</span>
+      </p>
+      <div class="btn-row" id="hops" role="group" aria-label="Hops, in order">
+        <button class="btn" type="button" data-hop="curl" aria-pressed="true">1 · curl on your Mac</button>
+        <button class="btn" type="button" data-hop="addr" aria-pressed="false">2 · Gateway address</button>
+        <button class="btn" type="button" data-hop="route" aria-pressed="false">3 · Gateway and HTTPRoute</button>
+        <button class="btn" type="button" data-hop="svc" aria-pressed="false">4 · Service</button>
+        <button class="btn" type="button" data-hop="pod" aria-pressed="false">5 · Pod</button>
+      </div>
+
+      <div class="card explain" id="hop-panels" aria-live="polite">
+        <div data-panel="curl">
+          <h3>1 · curl on your Mac</h3>
+          <dl>
+            <dt>What it is</dt><dd>An ordinary HTTP client, outside the cluster. It knows one thing: an IP address.</dd>
+            <dt>Look at it</dt><dd><code>curl -v http://$ADDRESS/</code> shows the connection attempt before any HTTP happens.</dd>
+            <dt>If this hop is broken</dt><dd><code>$ADDRESS</code> is empty, so curl prints nothing and exits with an error. The Gateway has no address yet. Go to hop 2.</dd>
+          </dl>
+        </div>
+        <div data-panel="addr">
+          <h3>2 · Gateway address</h3>
+          <dl>
+            <dt>What it is</dt><dd>An IP on Docker's network that cloud-provider-kind set up for your Gateway and made reachable from your Mac. In the test run it was <code>172.19.0.5</code>.</dd>
+            <dt>Look at it</dt><dd><code>kubectl get gateway web</code>. Read the <code>ADDRESS</code> and <code>PROGRAMMED</code> columns.</dd>
+            <dt>If this hop is broken</dt><dd>No address, or <code>PROGRAMMED</code> isn't <code>True</code>. Check that <code>sudo cloud-provider-kind</code> is still running in its terminal. That's the fix from the lab.</dd>
+          </dl>
+        </div>
+        <div data-panel="route">
+          <h3>3 · Gateway and HTTPRoute</h3>
+          <dl>
+            <dt>What it is</dt><dd>The Gateway's listener accepts HTTP on port 80. The HTTPRoute attached to it by <code>parentRefs</code> decides where the request goes: the Service in <code>backendRefs</code>.</dd>
+            <dt>Look at it</dt><dd><code>kubectl describe httproute web</code>. The conditions under <code>Status</code> say whether the Gateway accepted the route.</dd>
+            <dt>If this hop is broken</dt><dd>The Gateway is up, but your page isn't what comes back. Check that the route names the right Gateway in <code>parentRefs</code> and the right Service in <code>backendRefs</code>.</dd>
+          </dl>
+        </div>
+        <div data-panel="svc">
+          <h3>4 · Service</h3>
+          <dl>
+            <dt>What it is</dt><dd>A stable name, <code>web</code>, in front of whichever Pods carry the label <code>app: web</code> right now.</dd>
+            <dt>Look at it</dt><dd><code>kubectl get endpointslices</code>. In the test run it listed two Pod IPs for <code>web</code>, one per Pod.</dd>
+            <dt>If this hop is broken</dt><dd>The endpoint list is empty. The selector and the Pod labels don't match. Nothing errors, traffic just has nowhere to go.</dd>
+          </dl>
+        </div>
+        <div data-panel="pod">
+          <h3>5 · Pod</h3>
+          <dl>
+            <dt>What it is</dt><dd>One of the two nginx Pods, listening on port 80. It writes the response, and the answer goes back the way it came.</dd>
+            <dt>Look at it</dt><dd><code>kubectl logs deployment/web</code> shows nginx's access log for one of the two Pods. If that Pod served your request, it's a line in the log.</dd>
+            <dt>If this hop is broken</dt><dd><code>kubectl get pods</code> shows something other than <code>Running</code>. Module 1 ends with a lab on exactly that.</dd>
+          </dl>
+        </div>
+      </div>
+      <p class="tool-frame__status">The port-forward you ran earlier skips hops 2 and 3. That's why it's a good test for "is it the app or the door?"</p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <hr class="divider">
+
+    <h2 id="rebuild">Rebuild in one command</h2>
+    <p>Later lessons say "if your cluster is gone or in a strange state, rebuild it". This is the command they mean.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · the one-command rebuild</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kind delete cluster --name scores &amp;&amp; kind create cluster --name scores</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Deleting cluster "scores" ...
+Deleted nodes: ["scores-control-plane"]
+Creating cluster "scores" ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ ✓ Preparing nodes 📦
+ ✓ Writing configuration 📜
+ ✓ Starting control-plane 🕹️
+ ✓ Installing CNI 🔌
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-scores"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-scores
+
+Not sure what to do next? 😅  Check out https://kind.sigs.k8s.io/docs/user/quick-start/</code></pre>
+      <p class="code-block__note">Real output, 2026-12-24, from a scratch cluster with its name changed to <code>scores</code>. In-progress lines are trimmed. The whole thing took 9 seconds.</p>
+    </figure>
+
+    <p>Know what you get back. It's an empty cluster. Everything you applied is gone, and so are the Gateway API kinds, because they lived in the old cluster.</p>
+    <ul>
+      <li><strong>Your objects:</strong> apply your files again. From Module 2 on, that's everything in <code>project/k8s/</code>.</li>
+      <li><strong>Gateway API:</strong> cloud-provider-kind watches all your kind clusters, so leave it running. Check with <code>kubectl get gatewayclass</code>. If the class doesn't appear within a minute, stop cloud-provider-kind and start it again.</li>
+    </ul>
+    <p>The rebuild is safe to run whenever you like, because nothing you care about lives only in the cluster. Your files are the source of truth, and this course builds the habit of treating them that way.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up</span>
+      <p>Don't rebuild now. Remove this lesson's four objects, and keep the cluster. The next lesson starts from an empty namespace.</p>
+      <p><code>kubectl delete -f route.yaml -f web.yaml</code></p>
+      <p>You can stop cloud-provider-kind too. Start it again when a lesson uses a Gateway.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. Your Gateway has no address and <code>PROGRAMMED</code> never becomes <code>True</code> on your kind cluster. What do you check first?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>Whether the nginx Pods are running.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Whether <code>sudo cloud-provider-kind</code> is still running in its terminal.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Whether the Service has type <code>ClusterIP</code>.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. A Gateway is a request. Something has to be running to fulfil it." data-wrong="Not quite. Which hop gives the Gateway its address? Try the trace again."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. <code>kubectl apply</code> says <code>no matches for kind "Gateway"</code>. What does that tell you?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The cluster doesn't have the Gateway API kinds installed yet.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The YAML has an indentation error.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The Gateway's name is already taken.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Gateway API is an add-on. On kind, cloud-provider-kind installs it." data-wrong="Not quite. Look at the second line of that error: it tells you what to make sure of first."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. A teammate asks why a new project shouldn't just use ingress-nginx like the old one did. What's the short answer?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The Ingress API was removed from Kubernetes.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>ingress-nginx never worked on EKS.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>ingress-nginx was retired and gets no more fixes, and the Kubernetes project recommends Gateway API over Ingress.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Existing installs still run, but nothing new should depend on a controller with no security updates." data-wrong="Not quite. The Ingress API is frozen, not removed. Read the retirement section again."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"How does a request from outside the cluster reach a Pod?" Answer in under a minute, naming every hop. Then compare with the recap below. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li><code>kind create cluster --name scores</code> makes a one-node cluster in a Docker container, with the context <code>kind-scores</code>.</li>
+      <li>A Deployment runs the Pods. A Service gives them one name, and finds them by label. Neither is reachable from outside by default.</li>
+      <li>Gateway API is the way in: a GatewayClass names the controller, a Gateway asks for a load balancer, an HTTPRoute sends requests to a Service.</li>
+      <li>On kind, <code>sudo cloud-provider-kind</code> installs those kinds and fulfils Gateways. It has to keep running, and it needs root on macOS to set up addresses and ports.</li>
+      <li>ingress-nginx is retired. Ingress the API still exists, frozen. This course builds with Gateway API.</li>
+      <li>Rebuild any time with <code>kind delete cluster --name scores &amp;&amp; kind create cluster --name scores</code>, then apply your files again.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m0-l3" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (14)</summary>
+      <ul>
+        <li><a href="https://kind.sigs.k8s.io/">kind</a>. The Kubernetes Authors, kind.sigs.k8s.io. What kind is, what it was designed for, and kubeadm.</li>
+        <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind Quick Start</a>. The Kubernetes Authors, kind.sigs.k8s.io. Creating and deleting clusters by name, and context names.</li>
+        <li><a href="https://github.com/kubernetes-sigs/cloud-provider-kind">cloud-provider-kind README</a>. Kubernetes SIGs, github.com. Keeping it running, Gateway API support, and why macOS needs <code>sudo</code>.</li>
+        <li><a href="https://minikube.sigs.k8s.io/docs/">minikube documentation</a> and <a href="https://minikube.sigs.k8s.io/docs/drivers/">Drivers</a>. The Kubernetes Authors, minikube.sigs.k8s.io.</li>
+        <li><a href="https://docs.k3s.io/">K3s documentation</a>. K3s Project Authors, docs.k3s.io. Single binary, default datastore, and target uses.</li>
+        <li><a href="https://k3d.io/stable/">k3d</a>. k3d Authors, k3d.io. A wrapper that runs k3s in Docker.</li>
+        <li><a href="https://docs.docker.com/desktop/use-desktop/kubernetes/">Explore the Kubernetes view</a>. Docker, docs.docker.com. Docker Desktop's built-in cluster and its two provisioners.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Selectors, and what ClusterIP means.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>. The Kubernetes Authors, kubernetes.io. The recommendation to use Gateway, and the frozen API.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">Gateway API</a>. The Kubernetes Authors, kubernetes.io. The three kinds, and Gateway API as an add-on.</li>
+        <li><a href="https://gateway-api.sigs.k8s.io/docs/concepts/api-overview/">Gateway API Overview</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. What a Gateway and a route each describe.</li>
+        <li><a href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/">Ingress NGINX Retirement: What You Need to Know</a>. Tabitha Sable, Kubernetes Blog, 11 November 2025. The official retirement announcement and its March 2026 date.</li>
+        <li><a href="https://github.com/kubernetes/ingress-nginx">kubernetes/ingress-nginx</a>. Kubernetes, github.com. The archived repository and its retirement notice.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb.html">Use an Application Load Balancer for Amazon ECS</a> and <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html">Listener rules for your Application Load Balancer</a>. Amazon Web Services. The ECS side of the comparison.</li>
+      </ul>
+      <p>Also linked: <a href="https://kubernetes.io/docs/reference/setup-tools/kubeadm/">kubeadm</a>, <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/">kubectl port-forward</a>, <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/">kubectl apply</a>, and <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/">kubectl wait</a> (kubernetes.io). Links checked 2026-12-24. The minikube, k3s, k3d, Docker, and GitHub pages are outside the course's usual doc sites, because each project documents itself there.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-02-ecs-map.html">← The ECS-to-Kubernetes map</a>
+      <a class="btn" href="../module-01-building-blocks/lesson-01-reconciliation.html">Reconciliation: you declare, the cluster converges →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  /* Trace: the panels are plain HTML. The script only shows one at a time. */
+  var buttons = Array.prototype.slice.call(document.querySelectorAll("#hops [data-hop]"));
+  var panels = Array.prototype.slice.call(document.querySelectorAll("#hop-panels [data-panel]"));
+
+  function select(id) {
+    buttons.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-hop") === id ? "true" : "false"); });
+    panels.forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== id; });
+  }
+
+  buttons.forEach(function (b, i) {
+    b.addEventListener("click", function () { select(b.getAttribute("data-hop")); });
+    b.addEventListener("keydown", function (e) {
+      var to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : -1;
+      if (to < 0 || to >= buttons.length) return;
+      e.preventDefault();
+      buttons[to].focus();
+      select(buttons[to].getAttribute("data-hop"));
+    });
+  });
+  select("curl");
+
+  /* Check-in */
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

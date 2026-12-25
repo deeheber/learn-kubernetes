@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Promote through the pipeline, and roll back a bad release · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 6 · Capstone: promotion</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 3</span>
+</nav>
+
+<p class="notice"><strong>What's been run:</strong> a failed <code>helm upgrade --wait</code> and its rollback were run on kind, and a digest deploy followed by <code>helm rollback</code> was run on staging, both on 2026-12-24. That output is shown and labelled. In a second test run the same day, the staging lab on this page was run as written, with prod running beside it. <strong>Not yet run end to end:</strong> the pipeline stage with manual approval and the Argo CD pull request. For those parts this page shows commands and says what to expect in words.</p>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 6 · Lesson 3</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--paid">Paid · two AWS environments</span>
+    </div>
+    <h1>Promote through the pipeline, and roll back a bad release</h1>
+    <p>You promoted by hand and it worked, as long as you remembered every check. A pipeline does the remembering. Then you'll ship a broken release to staging on purpose, watch it fail safely, and put the last good one back.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ This lesson costs money</span>
+      <p>With staging and prod both up it's <strong>about $0.60 an hour and $14 a day</strong>, at us-west-2 list prices on 2026-12-24 with one <code>c6a.large</code> node in each. More nodes cost more.</p>
+      <p>The break-and-fix lab only needs staging, which is about $0.30 an hour alone. If prod is still up from lesson 2 and you aren't building the pipeline stage today, <code>make down ENV=prod</code> now and save half.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 2 ended with one release promoted by hand and a record of it in <code>PROMOTIONS.md</code>. You need staging up and deployed for the lab. You also need the <code>kstg</code> and <code>hstg</code> functions from lesson 1 in your terminal.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Sketch a pipeline that builds once, deploys to staging, and waits for a person before prod.</li>
+      <li>Explain what a GitHub environment with required reviewers protects, and what it doesn't.</li>
+      <li>Describe the pull request version of the same gate with Argo CD.</li>
+      <li>Catch a bad release in staging, diagnose it, and roll back to the last good revision.</li>
+      <li>Say what would have happened to that release without a readiness probe.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#gate">A gate before prod</a></li>
+        <li><a href="#workflow">The shape of the workflow</a></li>
+        <li><a href="#argo">The pull request version</a></li>
+        <li><a href="#seen">A failed release, as it really looks</a></li>
+        <li><a href="#lab">Break and fix: a bad release in staging</a></li>
+        <li><a href="#sim">Without a readiness probe</a></li>
+        <li><a href="#auto">Rolling back automatically</a></li>
+        <li><a href="#keep">Tear down now, or keep it running</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="gate">A gate before prod</h2>
+    <p>By hand, three things stood between a build and prod: you compared digests, you checked the context, and you decided to go. A pipeline can do the first two without being asked. The third should stay a person's decision, and GitHub has a feature built for it.</p>
+    <p>A GitHub <a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments">environment</a> is a named deployment target with rules attached. A job that names an environment has to pass that environment's protection rules before it runs. The rule you want is <a href="https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments">required reviewers</a>. According to that page:</p>
+    <ul>
+      <li>You can list up to six people or teams as reviewers.</li>
+      <li>Only one of them needs to approve for the job to go ahead.</li>
+      <li>You can stop the person who started the run from approving it themselves.</li>
+      <li>On Free, Pro, and Team plans, required reviewers only work on public repositories.</li>
+    </ul>
+    <p>So the job that deploys to prod starts, pauses, and waits until <a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments">someone reviews the deployment</a>. Nothing has touched prod while it waits.</p>
+
+    <h3>The gate also guards the credentials</h3>
+    <p>In Module 5 your workflow got AWS credentials through OIDC, with no stored keys. When a job names an environment, the token GitHub issues says so. Its subject claim takes the form <a href="https://docs.github.com/en/actions/reference/security/oidc"><code>repo:ORG/REPO:environment:NAME</code></a>.</p>
+    <p>One detail from that page matters for a new repository. Repositories created after July 15, 2026 use a default subject that also carries the owner and repository IDs, in the form <code>repo:OWNER@OWNER-ID/REPO@REPO-ID:…</code>. So don't type the subject from memory. Copy the repository part from the role you wrote in Module 5.</p>
+    <p>That lets you write the prod deploy role's trust policy to accept exactly one subject: your repository, with the <code>prod</code> environment. Match the whole string, never only its ending, or any repository with an environment called prod would qualify. A job that hasn't been through the prod environment's rules then can't assume the prod role, even if someone edits the workflow file. The approval and the permission become the same gate.</p>
+
+    <h2 id="workflow">The shape of the workflow</h2>
+    <p>Here's the structure, as an addition to the staging workflow you wrote in Module 5. It's a sketch of the shape, with comments where your own tested steps go. It hasn't been run, and it isn't a complete file: a job needs real steps before GitHub will accept it.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · .github/workflows/deploy-staging.yml, extended (shape only, not run)</span>
+      </header>
+      <pre><code class="language-yaml">jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      api_digest: ${{ steps.images.outputs.api }}
+      worker_digest: ${{ steps.images.outputs.worker }}
+    steps:
+      # Your Module 5 build-and-push steps. The step with id: images
+      # already writes both digests to $GITHUB_OUTPUT.
+
+  staging:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      # Your Module 5 deploy steps for staging, using
+      # needs.build.outputs.api_digest and worker_digest.
+
+  prod:
+    needs: [build, staging]
+    runs-on: ubuntu-latest
+    environment: prod          # required reviewers pause the job here
+    steps:
+      # The same deploy steps with ENV=prod and the same two digests.</code></pre>
+    </figure>
+
+    <p>Read it against what you did by hand in lesson 2.</p>
+    <ul>
+      <li><strong><code>build</code> runs once.</strong> There's no build step in <code>prod</code>, so there's no way for prod to get a different image. The digests travel between jobs as <a href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/pass-job-outputs">job outputs</a>. That replaces the <code>.generated/image-*.json</code> files on your laptop.</li>
+      <li><strong><code>prod</code> needs <code>staging</code>.</strong> If the staging deploy fails, the prod job never starts and no one is asked to approve anything. That replaces "stop, don't deploy".</li>
+      <li><strong><code>environment: prod</code></strong> is the pause for a person, and the key to the prod role.</li>
+      <li><strong>The same steps, different <code>ENV</code>.</strong> Same chart, from the same commit the run checked out.</li>
+    </ul>
+    <p>The run itself becomes your promotion record. It has the commit, who approved, when, and the logs. You'd still print both digests in the prod job's log so the record names them.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">To set it up</span>
+      <p>In the repository's settings, create an environment named <code>prod</code> and add yourself as a required reviewer. The <code>staging</code> environment from Module 5 stays as it is, with no rules. Then give prod its own deploy role: set <code>github_subject_prefix</code> in <code>infra/envs/prod/terraform.tfvars</code> and run <code>make up ENV=prod</code>. The module scopes that role's trust policy to the <code>prod</code> environment. Store its ARN and prod's Terraform outputs as secrets on the <code>prod</code> environment, and apply <code>cluster-setup/rbac/deployers-gateway.yaml</code> to the prod cluster, as you did for staging in Module 5, Lesson 2. The GitHub steps are in <a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments">Managing environments for deployment</a>.</p>
+    </aside>
+
+    <h2 id="argo">The pull request version</h2>
+    <p>If you set up Argo CD in Module 5, you already have a different gate. In that model nothing pushes to the cluster. Each cluster's Argo CD watches Git and, with <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/">automated sync</a> on, applies what it finds there.</p>
+    <p>Promotion is then a pull request that changes two lines in prod's values file: the api digest and the worker digest, copied from staging's file. The review of that pull request is the approval. The merge is the deploy. A rollback is a revert of that merge.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>Question</th><th>Pipeline with an approval</th><th>Argo CD with a pull request</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="Question"><strong>Who can change prod?</strong></td>
+            <td data-label="Pipeline">The CI role, after a reviewer approves.</td>
+            <td data-label="Argo CD">Argo CD inside the cluster. CI needs no prod credentials at all.</td>
+          </tr>
+          <tr>
+            <td data-label="Question"><strong>Where's the record?</strong></td>
+            <td data-label="Pipeline">The workflow run.</td>
+            <td data-label="Argo CD">Git history. The diff is the two digests.</td>
+          </tr>
+          <tr>
+            <td data-label="Question"><strong>How do you roll back?</strong></td>
+            <td data-label="Pipeline"><code>helm rollback</code>, or run the pipeline again with the old digests.</td>
+            <td data-label="Argo CD">Revert the merge.</td>
+          </tr>
+          <tr>
+            <td data-label="Question"><strong>What does it cost?</strong></td>
+            <td data-label="Pipeline">Nothing new to run. CI holds a role that can change prod.</td>
+            <td data-label="Argo CD">One more thing running in every cluster, to upgrade and watch.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Both are sound. Pick the pipeline when the team is small and already lives in Actions. Pick Argo CD when you don't want cluster credentials outside the cluster, or when you'll have more clusters than you want to write jobs for. The rule underneath is the one from lesson 2 either way: same digests, same chart, values differ.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>The approval gate maps directly. A <a href="https://docs.aws.amazon.com/codepipeline/latest/userguide/approvals.html">manual approval action in CodePipeline</a>, or this same GitHub environment in front of a job that updates an ECS service, does the same job. The Argo CD model has no built-in ECS equivalent. Nothing in ECS watches a Git repository and pulls changes in.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="seen">A failed release, as it really looks</h2>
+    <p>Before you break staging, look at a real failure. This is from the course's kind cluster. The upgrade asked for an image tag that doesn't exist, with <code>--wait</code> and a short timeout.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · kind, namespace tracker</span>
+      </header>
+      <pre><code>$ helm upgrade ... --set image.tag=9.9.9 --wait --timeout 45s
+Error: UPGRADE FAILED: resource Deployment/tracker/scores-api not ready. status: InProgress, message: Updated: 1/2
+context deadline exceeded
+$ kubectl -n tracker get pods
+NAME                          READY   STATUS             RESTARTS   AGE
+first-scores-zzjf9            0/1     Completed          0          51s
+first-standings-5rt7h         0/1     Completed          0          51s
+scores-api-644848d7c-mfzp6    0/1     ImagePullBackOff   0          45s
+scores-api-676bbb74b5-jw4hs   1/1     Running            0          68s
+scores-api-676bbb74b5-x24ht   1/1     Running            0          68s
+scores-postgres-0             1/1     Running            0          68s</code></pre>
+      <p class="code-block__note">Real output from the kind run. The <code>...</code> in the first line is in the capture, standing for the release and chart arguments.</p>
+    </figure>
+
+    <p>Look at three things in that output.</p>
+    <ol>
+      <li><strong>Helm gave up, and said so.</strong> With <a href="https://helm.sh/docs/helm/helm_upgrade/"><code>--wait</code></a>, Helm waits until the resources are ready, up to <code>--timeout</code>. They weren't, so the command failed and exited non-zero. In a pipeline, that's what stops the prod job.</li>
+      <li><strong>One new Pod, never ready.</strong> <code>scores-api-644848d7c-mfzp6</code> is <code>0/1</code>.</li>
+      <li><strong>Both old Pods are still running and ready.</strong> The <code>676bbb74b5</code> ReplicaSet wasn't scaled down. Users saw nothing.</li>
+    </ol>
+    <p>That third point is the Deployment's rolling update at work. By default <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"><code>maxUnavailable</code> is 25 percent, rounded down, and <code>maxSurge</code> is 25 percent, rounded up</a>. With two replicas that's zero unavailable and one extra. So Kubernetes adds one new Pod and won't remove an old one until the new one is ready, and this one never was.</p>
+
+    <h3>The trap in the rollback</h3>
+    <p>Here's the history after that failure, and then a rollback aimed at the wrong revision.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · kind, trimmed on the right</span>
+      </header>
+      <pre><code>$ helm history scores -n tracker
+REVISION	UPDATED                 	STATUS  	CHART              	APP VERSION	DESCRIPTION
+1       	Thu Dec 24 12:04:47 2026	deployed	score-tracker-0.1.0	0.1.0      	Install complete
+2       	Thu Dec 24 12:05:09 2026	failed  	score-tracker-0.1.0	0.1.0      	Upgrade "scores" failed: resource Deployment/tracker/scores-api not ready. status: InProgress, message: Updated: ...
+$ helm rollback scores 2 -n tracker --wait
+context deadline exceeded
+REVISION	UPDATED                 	STATUS  	CHART              	APP VERSION	DESCRIPTION
+1       	Thu Dec 24 12:04:47 2026	deployed	score-tracker-0.1.0	0.1.0      	Install complete
+2       	Thu Dec 24 12:05:09 2026	failed  	score-tracker-0.1.0	0.1.0      	Upgrade "scores" failed: resource Deployment/tracker/scores-api not ready. status: InProgress, message: Updated: ...
+3       	Thu Dec 24 12:05:55 2026	failed  	score-tracker-0.1.0	0.1.0      	Release "scores" failed: resource Deployment/tracker/scores-api not ready. status: InProgress, message: Updated: ...
+[trimmed here: a Pod listing, unchanged from above, and one unrelated command]
+$ helm rollback scores 1 -n tracker --wait
+Rollback was a success! Happy Helming!
+scores-api-644848d7c-mfzp6    0/1   Terminating   0     5m56s
+scores-api-676bbb74b5-jw4hs   1/1   Running       0     6m19s
+scores-api-676bbb74b5-x24ht   1/1   Running       0     6m19s</code></pre>
+      <p class="code-block__note">Real output from the kind run, trimmed where marked. Trailing spaces in the table are removed.</p>
+    </figure>
+
+    <p>Revision 2 is the failed one. Rolling back "to 2" applied the broken release again and failed again, as revision 3. Rolling back to 1, the last revision that had worked, succeeded, and the stuck Pod was removed.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ The rule</span>
+      <p>Roll back to the newest revision whose status is <code>deployed</code> or <code>superseded</code>. Never to one marked <code>failed</code>. Read <a href="https://helm.sh/docs/helm/helm_history/"><code>helm history</code></a> first, every time, and name the revision in the command.</p>
+    </aside>
+
+    <h2 id="lab">Break and fix: a bad release in staging</h2>
+    <p>Now you do it, on staging, with a failure that's closer to real life: the image is fine and the container starts, but the app can't do its job. This is the module's break-and-fix lab.</p>
+
+    <h3>Why not reuse the bad tag?</h3>
+    <p>Because on staging it does nothing. Your EKS values pin a digest, and the chart's <code>st.image</code> helper uses the digest whenever one is set. Rendering the chart with staging-style values, with and without <code>--set image.tag=9.9.9</code>, gives identical output. That's the digest protecting you from a stray tag.</p>
+    <p>So break a value the app depends on. Point the api at a database name that doesn't exist.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">printf 'database:\n  name: nope\n' &gt; .generated/bad-release.yaml</code></pre>
+    </figure>
+
+    <p>This is what that file changes in the rendered chart. It's the output of <code>diff</code> on two <code>helm template</code> runs with EKS-style values, one without the file and one with it.</p>
+
+    <figure class="code-block" data-lang="diff">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · diff of two helm template renders</span>
+      </header>
+      <pre><code>39c39
+&lt;   PGDATABASE: "scores"
+---
+&gt;   PGDATABASE: "nope"
+107c107
+&lt;         checksum/config: d75286ac75cabb3959dd4479932d2e029cfae104dddf1b0cba0fcf71bc1620cc
+---
+&gt;         checksum/config: 030f54eec3abf628fa74e6195c5bfca026199f7585cc9bd41d5b53c036c30ca9</code></pre>
+      <p class="code-block__note">Real output, rendered locally with placeholder ARNs. Nothing was applied to a cluster.</p>
+    </figure>
+
+    <p>Two lines. The ConfigMap gets the wrong database name, and the checksum annotation on the api's Pod template changes because the ConfigMap did. A changed Pod template is what starts a rollout. You wrote that annotation in Module 3 for exactly this reason.</p>
+
+    <h3>Predict first</h3>
+    <p>Before you run anything, write down your answers. The api's readiness probe calls <code>/readyz</code>, which runs <code>SELECT 1</code> against the database. Its liveness probe calls <code>/healthz</code>, which doesn't touch the database.</p>
+    <ul>
+      <li>Will the new Pod start? Will it be restarted?</li>
+      <li>What will the <code>READY</code> column say for it?</li>
+      <li>Will the page still load through the Gateway?</li>
+    </ul>
+
+    <h3>Cause it</h3>
+    <p>Note the live revision, then upgrade with the bad file layered on top of staging's real values. This runs Helm directly, because <code>make deploy</code> has no way to add a values file.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/ · breaks staging on purpose</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kstg config current-context
+hstg history scores -n scores
+hstg upgrade scores chart/score-tracker -n scores \
+  -f .generated/values-staging.yaml -f .generated/bad-release.yaml \
+  --wait --timeout 2m</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error: UPGRADE FAILED: resource Deployment/scores/scores-api not ready. status: InProgress, message: Updated: 1/2
+context deadline exceeded
+
+NAME                          READY   STATUS      RESTARTS   AGE
+scores-api-6b8f8db459-4nbmd   1/1     Running     0          8m3s
+scores-api-6b8f8db459-7zw8c   1/1     Running     0          8m3s
+scores-api-777658c45-kj4l7    0/1     Running     0          2m1s
+
+Warning  Unhealthy  8s (x24 over 2m)  kubelet  spec.containers{api}: Readiness probe failed: HTTP probe failed with statuscode: 503</code></pre>
+      <p class="code-block__note">From the course's test run on staging on 2026-12-24: the end of the failed upgrade, the Pod list just after it, and one event from the new Pod. During this the page still returned 200, staging's ConfigMap read <code>nope</code>, and prod's still read <code>scores</code>. <code>helm rollback scores 1</code> then restored staging.</p>
+    </figure>
+
+    <p>What to expect. The command should sit for two minutes and then fail with an <code>UPGRADE FAILED</code> error of the same shape as the kind capture above, naming <code>Deployment/scores/scores-api</code> as not ready.</p>
+
+    <h3>See the symptom</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kstg -n scores get pods
+ADDR=$(kstg -n scores get gateway scores-gateway -o jsonpath='{.status.addresses[0].value}')
+curl -s -o /dev/null -w '%{http_code}\n' "http://$ADDR/"
+hstg history scores -n scores</code></pre>
+    </figure>
+
+    <p>Compare with your predictions. You should see three api Pods: the two old ones at <code>1/1 Running</code>, and one new one that is <code>Running</code> but <code>0/1</code>, with no restarts. The page should still return 200, served by the old Pods. The history should show a new revision with status <code>failed</code>.</p>
+    <p>The difference from the kind capture is the <code>STATUS</code> column. There the container never started. Here it's running, and it's the probe that's holding it back.</p>
+
+    <h3>Diagnose it</h3>
+    <p>Work from the outside in. Copy the name of the <code>0/1</code> Pod.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kstg -n scores describe pod &lt;the-0/1-pod&gt;
+kstg -n scores logs &lt;the-0/1-pod&gt;
+kstg -n scores get configmap scores-common -o jsonpath='{.data.PGDATABASE}'; echo</code></pre>
+    </figure>
+
+    <ol>
+      <li><strong><code>describe pod</code>:</strong> read the Events at the bottom. Expect repeated <code>Unhealthy</code> events for the readiness probe, reporting a 503. The <a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">probe docs</a> say what that means: the kubelet marks the container not ready, and the Pod gets no traffic from Services.</li>
+      <li><strong><code>logs</code>:</strong> the api started and is listening. There's no crash to find, which is itself a clue. The problem is in what it depends on.</li>
+      <li><strong>The ConfigMap:</strong> expect <code>nope</code>. There's the cause. The config in the cluster is the failed release's config.</li>
+    </ol>
+
+    <aside class="callout callout--danger">
+      <span class="callout__label">Why you don't leave it like this</span>
+      <p>"The old Pods keep serving" is true and it isn't the whole truth. A failed upgrade isn't undone. The bad ConfigMap is live in the cluster right now. The old Pods are fine only because they read their environment when they started.</p>
+      <p>If one of them is replaced, its successor starts with the bad config. And both CronJobs read the same ConfigMap, so the next scheduled worker run will fail. Either can happen without another deploy. Roll back.</p>
+    </aside>
+
+    <h3>Fix it</h3>
+    <p>Find the newest revision that isn't <code>failed</code> in the history you just printed. Roll back to that number.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">hstg rollback scores &lt;last-good-revision&gt; -n scores --wait
+hstg history scores -n scores
+kstg -n scores get pods
+kstg -n scores get configmap scores-common -o jsonpath='{.data.PGDATABASE}'; echo
+curl -s -o /dev/null -w '%{http_code}\n' "http://$ADDR/"</code></pre>
+    </figure>
+
+    <p>This is what the rollback looked like on staging in the course's own run of this lab.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · staging, rolling back the failed release</span>
+      </header>
+      <pre><code>Rollback was a success! Happy Helming!
+REVISION	UPDATED                 	STATUS    	CHART              	APP VERSION	DESCRIPTION
+1       	Thu Dec 24 14:17:05 2026	superseded	score-tracker-0.1.0	0.1.0      	Install complete
+2       	Thu Dec 24 14:23:07 2026	failed    	score-tracker-0.1.0	0.1.0      	Upgrade "scores" failed: resource Deployment/scores/scores-api not ready. [trimmed]
+3       	Thu Dec 24 14:25:14 2026	deployed  	score-tracker-0.1.0	0.1.0      	Rollback to 1
+NAME                          READY   STATUS      RESTARTS   AGE
+scores-api-6b8f8db459-4nbmd   1/1     Running     0          8m10s
+scores-api-6b8f8db459-7zw8c   1/1     Running     0          8m10s
+scores
+200</code></pre>
+      <p class="code-block__note">Real output from the course's test run on staging on 2026-12-24, with the failed row's description trimmed where marked and the two completed Job Pods left out of the list.</p>
+    </figure>
+
+    <p><a href="https://helm.sh/docs/helm/helm_rollback/"><code>helm rollback</code></a> doesn't rewind history. It adds a new revision, 3, whose contents are revision 1's. The record of what happened stays intact.</p>
+    <p>In your run, expect the same: a new <code>deployed</code> revision described as a rollback, the <code>0/1</code> Pod gone, <code>PGDATABASE</code> back to <code>scores</code>, and a 200. Then delete <code>.generated/bad-release.yaml</code> so it can't be used by accident.</p>
+
+    <h3>What prod saw</h3>
+    <p>Nothing, because staging goes first. By hand, the first box on your checklist is "staging's live revision is <code>deployed</code>", and a failed one isn't. In the pipeline, the staging job fails, so the prod job never starts. The break was caught where breaking is cheap.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">The free version of this lab</span>
+      <p>On kind, images aren't pinned by digest, so the bad tag from the capture works: <code>--set image.tag=9.9.9</code> with <code>--wait --timeout 45s</code>. You get <code>ImagePullBackOff</code> instead of a failing probe, and the rest of the lab is the same. Don't use the <code>database.name</code> break on kind. There the same value also configures the in-cluster Postgres.</p>
+    </aside>
+
+    <h2 id="sim">Without a readiness probe</h2>
+    <p>The readiness probe is what kept the bad release away from users in that lab. Here's the same bad release with and without it. Step through both.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="rel-title">
+      <p class="tool-frame__title">
+        <span id="rel-title">A bad release, step by step</span>
+        <span class="tag">Simulation of the lab above</span>
+      </p>
+
+      <div class="btn-row">
+        <label class="switch"><input type="checkbox" id="rel-probe" checked> The api has a readiness probe</label>
+        <button class="btn" type="button" id="rel-back">Back</button>
+        <button class="btn btn--primary" type="button" id="rel-next">Next step</button>
+        <button class="btn btn--ghost" type="button" id="rel-reset">Reset</button>
+      </div>
+
+      <div class="readout">
+        <span><strong id="rel-step">1 of 5</strong>step</span>
+        <span><strong id="rel-fail">none</strong>requests reaching a broken Pod</span>
+        <span><strong id="rel-helm">deployed</strong>what Helm reports</span>
+      </div>
+
+      <p class="verdict" id="rel-title-line" role="status" aria-live="polite"></p>
+      <p id="rel-detail"></p>
+
+      <div class="table-wrap">
+        <table class="table--stack">
+          <thead>
+            <tr><th>Pod</th><th>Release</th><th>Status</th><th>Ready</th><th>Gets traffic</th></tr>
+          </thead>
+          <tbody id="rel-pods"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>With the probe, the worst moment is a failed command and a Pod that never took traffic. Without it, every step looks like success. Kubernetes has no evidence the Pod is unhealthy, because the default result for a probe that isn't defined is <a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">success</a>. So the rollout completes, <code>--wait</code> is satisfied, and the pipeline goes green.</p>
+    <p>In the pipeline from the top of this page, a green staging job is what lets the prod job ask for approval. A missing readiness probe doesn't only hurt staging. It turns your gate into a formality.</p>
+
+    <p class="pull-quote">A rollout is only as safe as the probe's definition of "ready".</p>
+
+    <p>This is also why the api's probe checks the database and not only that the process is up. And it's why it checks nothing more than that. Recall the bug from the live run: readiness once required the worker's tables to exist, so a fresh install could never become ready. Ready should mean "this Pod can serve", no less and no more.</p>
+
+    <h2 id="auto">Rolling back automatically</h2>
+    <p>You rolled back by hand so you could look at the failure first. Helm can do it for you. Helm 4's <code>helm upgrade</code> has a <a href="https://helm.sh/docs/helm/helm_upgrade/"><code>--rollback-on-failure</code></a> flag: if the upgrade fails, Helm rolls back to the previous successful release.</p>
+    <p>It's a trade-off. In a pipeline it means staging never sits in a failed state waiting for a person. It also removes the evidence. By the time you look, the broken Pod is gone and you're left with whatever the job logged. A common middle path is to use it for prod and leave staging to fail in place.</p>
+    <p>Kubernetes on its own doesn't roll back. A Deployment that stops making progress is marked with <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"><code>ProgressDeadlineExceeded</code></a>, and the controller keeps retrying. Something outside has to decide to go back: you, Helm, or Argo CD.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>ECS builds this in. The <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">deployment circuit breaker</a> decides whether a rolling deployment's tasks reach a steady state. If they don't, it marks the deployment failed, and with the rollback option on it returns the service to the last deployment that completed.</p>
+      <p>So the mapping is: the circuit breaker is <code>--wait</code> with a timeout, and its rollback option is <code>--rollback-on-failure</code>. The difference is where it lives. In ECS the service does it. In Kubernetes the Deployment only reports, and your deploy tool acts.</p>
+    </aside>
+
+    <h2 id="keep">Tear down now, or keep it running</h2>
+    <p>The last lesson is mostly reading, ticking, and talking. Its only AWS step is the final teardown of everything. So you have a real choice here.</p>
+    <ul>
+      <li><strong>Tear down now</strong> if you won't do lesson 4 today. You can do the acceptance checklist's AWS item later with a fresh <code>make up</code>.</li>
+      <li><strong>Keep staging only</strong> if you want to practise the lab again or try <code>--rollback-on-failure</code>.</li>
+    </ul>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/ · stops billing</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make down ENV=prod
+make down ENV=staging</code></pre>
+    </figure>
+
+    <p>Leave the bootstrap alone for now. The state bucket and the image repositories cost almost nothing while idle, and lesson 4 removes them as its last step.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. <code>helm history</code> shows revision 4 <code>superseded</code>, 5 <code>failed</code>, and nothing after. Which command restores service safely?</legend>
+        <label><input type="radio" name="q1" value="a"> <span><code>helm rollback scores 5 -n scores --wait</code></span></label>
+        <label><input type="radio" name="q1" value="b"> <span><code>helm rollback scores 4 -n scores --wait</code></span></label>
+        <label><input type="radio" name="q1" value="c"> <span><code>kubectl delete pod</code> on the Pod that isn't ready</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The newest revision that worked. Rolling back to the failed one applies the failure again." data-wrong="Not quite. Revision 5 is the broken one, and a deleted Pod is replaced from the same broken template."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. A bad release reaches staging. The new Pod is <code>Running</code> but <code>0/1</code>, and users notice nothing. Why?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Helm held the new Pod back until a reviewer approved it.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The liveness probe restarted the new Pod before it could take traffic.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The readiness probe kept failing, so the Pod was never sent traffic, and the rolling update wouldn't remove an old Pod until a new one was ready.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Two mechanisms: readiness gates traffic, and maxUnavailable gates the rollout." data-wrong="Not quite. Helm only applies and waits, and there were no restarts. Look at the READY column again."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. In the pipeline, what does <code>environment: prod</code> with a required reviewer give you beyond a pause?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The job's OIDC token names the environment, so the prod role's trust policy can accept only jobs that went through that gate.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>It rebuilds the images for prod so they're fresh.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>It makes GitHub run the staging tests a second time.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The approval and the permission are tied to the same environment." data-wrong="Not quite. Nothing is rebuilt or rerun. Read 'The gate also guards the credentials' again."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Tell me about a time a deploy went wrong, and what you did." Use the lab. Answer in under 90 seconds: what you changed, what you saw, how you found the cause, how you recovered, and what stopped it reaching prod. If you're working with your tutor, give your answer there and ask for follow-up questions.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>A pipeline promotes by building once, passing the digests forward, and putting a person's approval in front of prod.</li>
+      <li>A GitHub environment with required reviewers pauses the job, and its name in the OIDC token lets the prod role trust only that job.</li>
+      <li>With Argo CD, the pull request that changes prod's digests is the approval, and a revert is the rollback.</li>
+      <li>A release that never becomes ready fails <code>--wait</code>, and the old Pods keep serving. The failed config is still applied, so roll back promptly.</li>
+      <li>Roll back to the newest revision that isn't <code>failed</code>. A rollback adds a revision and keeps the history.</li>
+      <li>Without a readiness probe the same release rolls out fully and reports success.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m6-l3" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (12)</summary>
+      <ul>
+        <li><a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments">Managing environments for deployment</a>. GitHub, GitHub Docs. Creating environments and protection rules.</li>
+        <li><a href="https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments">Deployments and environments</a>. GitHub, GitHub Docs. Required reviewers: limits, who can approve, and plan availability.</li>
+        <li><a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments">Reviewing deployments</a>. GitHub, GitHub Docs. Approving a waiting job.</li>
+        <li><a href="https://docs.github.com/en/actions/reference/security/oidc">OpenID Connect reference</a>. GitHub, GitHub Docs. The subject claim for a job that names an environment.</li>
+        <li><a href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/pass-job-outputs">Passing information between jobs</a>. GitHub, GitHub Docs. Job outputs.</li>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/">Automated sync policy</a>. Argo CD Authors, argo-cd.readthedocs.io.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. Helm Authors, helm.sh. <code>--wait</code>, <code>--timeout</code>, and <code>--rollback-on-failure</code>.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_rollback/">helm rollback</a>. Helm Authors, helm.sh.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_history/">helm history</a>. Helm Authors, helm.sh. Revision statuses.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. Rolling update defaults and the progress deadline.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, readiness, and startup probes</a>. The Kubernetes Authors, kubernetes.io. What a failing readiness probe does, and the default when no probe is set.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">How the Amazon ECS deployment circuit breaker detects failures</a>. Amazon Web Services, ECS Developer Guide. Failure detection and rollback.</li>
+      </ul>
+      <p>Also linked: <a href="https://docs.aws.amazon.com/codepipeline/latest/userguide/approvals.html">Add a manual approval action to a stage</a> (AWS CodePipeline User Guide). Terminal output is from the course's own kind and staging runs on 2026-12-24. The two <code>diff</code> results were produced locally with <code>helm template</code> from Helm 4.3.3. Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-02-promote-by-hand.html">← Promote by hand: same digest, same chart</a>
+      <a class="btn" href="lesson-04-acceptance-and-drill.html">Acceptance checklist and interview drill →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  /* A Pod row: name, release it belongs to, status, ready, gets traffic. */
+  var OLD_A = ["scores-api-old-1", "last good"], OLD_B = ["scores-api-old-2", "last good"];
+  var NEW_A = ["scores-api-new-1", "bad"], NEW_B = ["scores-api-new-2", "bad"];
+  function pod(p, status, ready, traffic) { return [p[0], p[1], status, ready, traffic]; }
+
+  /* Each step: title, state (ok or bad), detail, failing requests, Helm's report, Pods. */
+  var WITH_PROBE = [
+    ["The last good release is live.", "ok", "Two Pods, both ready, both behind the Service.", "none", "deployed",
+      [pod(OLD_A, "Running", "1/1", "yes"), pod(OLD_B, "Running", "1/1", "yes")]],
+    ["helm upgrade --wait starts. One new Pod is created.", "ok", "With two replicas, the defaults allow one extra Pod and zero unavailable. So one new Pod, and no old Pod removed yet.", "none", "waiting",
+      [pod(OLD_A, "Running", "1/1", "yes"), pod(OLD_B, "Running", "1/1", "yes"), pod(NEW_A, "ContainerCreating", "0/1", "no")]],
+    ["The new container runs, and its readiness probe fails.", "ok", "/readyz returns 503 because the database doesn't answer. The Pod is kept out of the Service. The rollout can't move: it needs a ready new Pod before it may remove an old one.", "none", "waiting",
+      [pod(OLD_A, "Running", "1/1", "yes"), pod(OLD_B, "Running", "1/1", "yes"), pod(NEW_A, "Running", "0/1", "no")]],
+    ["--wait times out. Helm reports the failure.", "ok", "The command exits non-zero, so a pipeline stops here. Nothing changed for users. The bad config is still applied, though.", "none", "failed",
+      [pod(OLD_A, "Running", "1/1", "yes"), pod(OLD_B, "Running", "1/1", "yes"), pod(NEW_A, "Running", "0/1", "no")]],
+    ["helm rollback to the last good revision.", "ok", "A new revision with the old contents. The stuck Pod is removed. No request ever reached it.", "none", "deployed (rollback)",
+      [pod(OLD_A, "Running", "1/1", "yes"), pod(OLD_B, "Running", "1/1", "yes"), pod(NEW_A, "Terminating", "0/1", "no")]]
+  ];
+
+  var WITHOUT_PROBE = [
+    WITH_PROBE[0],
+    WITH_PROBE[1],
+    ["The new container runs, and is counted ready at once.", "bad", "With no readiness probe there's nothing to fail. The Pod joins the Service while it can't reach the database. Now the rollout is free to remove an old Pod.", "about 1 in 3", "waiting",
+      [pod(OLD_A, "Running", "1/1", "yes"), pod(OLD_B, "Running", "1/1", "yes"), pod(NEW_A, "Running", "1/1", "yes")]],
+    ["The rollout completes. --wait is satisfied.", "bad", "Both old Pods are gone. Every Pod behind the Service is broken, and every status says healthy. A pipeline would go green and offer this for promotion.", "all", "deployed",
+      [pod(NEW_A, "Running", "1/1", "yes"), pod(NEW_B, "Running", "1/1", "yes")]],
+    ["Someone notices. Then helm rollback.", "bad", "The rollback works the same way. The difference is everything before it: users found the problem, not the deploy.", "all, until the rollback finishes", "deployed (rollback)",
+      [pod(NEW_A, "Terminating", "1/1", "yes"), pod(NEW_B, "Running", "1/1", "yes"), pod(OLD_A, "Running", "1/1", "yes")]]
+  ];
+
+  var el = function (id) { return document.getElementById(id); };
+  var LABELS = ["Pod", "Release", "Status", "Ready", "Gets traffic"];
+  var step = 0;
+
+  function off(btn, isOff) {
+    btn.disabled = isOff;
+    btn.setAttribute("aria-disabled", isOff ? "true" : "false");
+  }
+
+  function render() {
+    var steps = el("rel-probe").checked ? WITH_PROBE : WITHOUT_PROBE;
+    var s = steps[step];
+    el("rel-step").textContent = (step + 1) + " of " + steps.length;
+    el("rel-fail").textContent = s[3];
+    el("rel-helm").textContent = s[4];
+    el("rel-title-line").setAttribute("data-state", s[1]);
+    el("rel-title-line").textContent = (s[1] === "ok" ? "✓ " : "✕ ") + s[0];
+    el("rel-detail").textContent = s[2];
+
+    var body = el("rel-pods");
+    body.textContent = "";
+    s[5].forEach(function (row) {
+      var tr = document.createElement("tr");
+      row.forEach(function (cell, i) {
+        var td = document.createElement("td");
+        td.setAttribute("data-label", LABELS[i]);
+        td.textContent = cell;
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+
+    off(el("rel-back"), step === 0);
+    off(el("rel-next"), step === steps.length - 1);
+  }
+
+  el("rel-next").addEventListener("click", function () {
+    step++;
+    render();
+    if (el("rel-next").disabled) el("rel-reset").focus();
+  });
+  el("rel-back").addEventListener("click", function () {
+    step--;
+    render();
+    if (el("rel-back").disabled) el("rel-next").focus();
+  });
+  el("rel-reset").addEventListener("click", function () { step = 0; render(); el("rel-next").focus(); });
+  el("rel-probe").addEventListener("change", render);
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

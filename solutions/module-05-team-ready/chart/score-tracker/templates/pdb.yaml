@@ -1,0 +1,13 @@
+{{- $name := include "st.name" (dict "root" . "part" "api") -}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "api") | nindent 4 }}
+spec:
+  # At most one api Pod may be evicted at a time, whatever the replica count.
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "st.selector" (dict "root" . "part" "api") | nindent 6 }}

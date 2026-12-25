@@ -1,0 +1,8 @@
+apiVersion: v2
+name: score-tracker
+description: Scores and standings for a sports league, with email alerts for teams you follow.
+type: application
+# The chart's own version. Bump it when the templates change.
+version: 0.1.0
+# The default image tag, used when image.tag isn't set.
+appVersion: "0.1.0"

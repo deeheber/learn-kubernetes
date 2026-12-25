@@ -1,0 +1,22 @@
+# What an EKS environment overrides. `make deploy ENV=staging` writes a real
+# copy of this from Terraform outputs into .generated/ (gitignored).
+image:
+  api:
+    repository: <account-id>.dkr.ecr.us-west-2.amazonaws.com/score-api
+    digest: sha256:<digest printed by make images>
+  worker:
+    repository: <account-id>.dkr.ecr.us-west-2.amazonaws.com/score-worker
+    digest: sha256:<digest printed by make images>
+
+database:
+  mode: external
+  external:
+    host: <database_host output>
+    secretArn: <database_secret_arn output>
+
+notify:
+  mode: sns
+  snsTopicArn: <finals_topic_arn output>
+
+gateway:
+  className: eks-auto-alb

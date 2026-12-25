@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Credits and sources · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the credits</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Credits and sources</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <h1>Credits and sources</h1>
+    <p>Everything this course depends on, and every source its lessons cite.</p>
+  </header>
+  <div class="lesson__body">
+
+    <h2>How this course was made</h2>
+    <ul>
+      <li><strong>teach-me skill</strong> · By <a href="https://github.com/bjamba">@bjamba</a> · <a href="https://github.com/bjamba/bjamba-skills/tree/main/teach-me">bjamba/bjamba-skills</a> · Copied into this repo with the author's permission.<br>Used for: the course structure, the style guide pattern, and the tutor sessions.</li>
+    </ul>
+
+    <h2>Libraries</h2>
+    <ul>
+      <li><strong>Prism</strong> · By Lea Verou and contributors · <a href="https://prismjs.com/">prismjs.com</a> · <a href="https://github.com/PrismJS/prism/blob/master/LICENSE">MIT License</a><br>Used in: syntax highlighting for code blocks in lessons.</li>
+    </ul>
+
+    <h2>Fonts</h2>
+    <ul>
+      <li><strong>Space Grotesk</strong> · By Florian Karsten · <a href="https://fonts.google.com/specimen/Space+Grotesk">Google Fonts</a> · <a href="https://openfontlicense.org/">SIL Open Font License 1.1</a><br>Used in: headings.</li>
+      <li><strong>IBM Plex Sans and IBM Plex Mono</strong> · By IBM · <a href="https://fonts.google.com/specimen/IBM+Plex+Sans">Google Fonts</a> · <a href="https://openfontlicense.org/">SIL Open Font License 1.1</a><br>Used in: body text and code.</li>
+    </ul>
+
+    <h2>Content references</h2>
+    <p>Each lesson lists its own sources. They are gathered here, lesson by lesson.</p>
+    <h3><a href="module-00-orientation/lesson-01-tools.html">Module 0, Lesson 1: Tools, and your uninstall list</a></h3>
+    <ul>
+      <li><a href="https://docs.brew.sh/Brew-Bundle-and-Brewfile">Homebrew Bundle, brew bundle and Brewfile</a>. Homebrew, docs.brew.sh. Installing from a Brewfile, <code>brew bundle check</code>, and the default upgrade behavior.</li>
+      <li><a href="https://docs.brew.sh/Taps">Taps (Third-Party Repositories)</a>. Homebrew, docs.brew.sh. What a tap is, and <code>brew tap</code> and <code>brew untap</code>.</li>
+      <li><a href="https://docs.docker.com/desktop/">Docker Desktop</a>. Docker, docs.docker.com. What Docker Desktop is.</li>
+      <li><a href="https://docs.docker.com/desktop/use-desktop/kubernetes/">Explore the Kubernetes view</a>. Docker, docs.docker.com. Docker Desktop includes a Kubernetes server and client.</li>
+      <li><a href="https://kind.sigs.k8s.io/">kind</a>. The Kubernetes Authors, kind.sigs.k8s.io. Local clusters with Docker container nodes.</li>
+      <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind Quick Start</a>. The Kubernetes Authors, kind.sigs.k8s.io. Creating and deleting clusters by name.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/">Command line tool (kubectl)</a>. The Kubernetes Authors, kubernetes.io. What kubectl is.</li>
+      <li><a href="https://kubernetes.io/releases/version-skew-policy/">Version Skew Policy</a>. The Kubernetes Authors, kubernetes.io. kubectl is supported within one minor version of the API server.</li>
+      <li><a href="https://github.com/kubernetes-sigs/cloud-provider-kind">cloud-provider-kind README</a>. Kubernetes SIGs, github.com. Load balancers and Gateway API support for kind.</li>
+      <li><a href="https://helm.sh/docs/">Helm documentation</a>, <a href="https://helm.sh/docs/topics/charts/">Charts</a>, and <a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. Helm Authors, helm.sh. Helm as a package manager, the chart format, and install, upgrade, and rollback.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/intro">What is Terraform</a> and <a href="https://developer.hashicorp.com/terraform/install">Install Terraform</a>. HashiCorp, developer.hashicorp.com. What it is, and installing from <code>hashicorp/tap</code>.</li>
+      <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-welcome.html">What is the AWS Command Line Interface?</a> Amazon Web Services, AWS CLI User Guide.</li>
+    </ul>
+    <h3><a href="module-00-orientation/lesson-02-ecs-map.html">Module 0, Lesson 2: The ECS-to-Kubernetes map</a></h3>
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/Welcome.html">What is Amazon Elastic Container Service?</a> ECS as a fully managed service.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">Amazon ECS clusters</a>. A cluster as a logical grouping, and Fargate pricing by task.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html">Amazon ECS task definitions</a>. Task definitions, tasks, and services.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/standalone-tasks.html">Amazon ECS standalone tasks</a>. Run-once work.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-networking-awsvpc.html">Allocate a network interface for an Amazon ECS task</a>. The awsvpc network mode.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">Amazon ECS services</a>. The service scheduler and <code>desiredCount</code>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-revision.html">Amazon ECS service revisions</a>. What a revision records, and rollback.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Use Service Connect to connect Amazon ECS services with short names</a>. The per-task proxy, and Service Connect namespaces.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb.html">Use an Application Load Balancer for Amazon ECS</a>. ECS registering tasks with a target group.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">Amazon ECS task IAM role</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_execution_IAM_role.html">Amazon ECS task execution IAM role</a>. Image pulls, logs, and secrets.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html">Pass sensitive data to an Amazon ECS container</a>. Injection from Secrets Manager and Parameter Store.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tasks-scheduled-eventbridge-scheduler.html">Using Amazon EventBridge Scheduler to schedule Amazon ECS tasks</a>. Schedule types and the execution role.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html">Architect for AWS Fargate for Amazon ECS</a>. No servers to manage, and per-task isolation.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/capacity-launch-type-comparison.html">Amazon ECS launch types and capacity providers</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html">Send Amazon ECS logs to CloudWatch</a>. The awslogs driver.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html">Automatically scale your Amazon ECS service</a>. Scaling types and CloudWatch metrics.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-with-cloudformation.html">Using Amazon ECS with AWS CloudFormation</a> and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tutorial-ecs-web-server-cdk.html">Creating Amazon ECS resources using the AWS CDK</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-using-tags.html">Tagging Amazon ECS resources</a>. What tags are for.</li>
+      <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html">Target groups for your Application Load Balancers</a> and <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html">Listener rules for your Application Load Balancer</a>. Elastic Load Balancing User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html">What is Amazon EKS?</a> AWS manages the control plane.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">EKS Pod Identity</a>. Mapping an IAM role to a service account.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/create-node-role.html">Amazon EKS node IAM role</a>. The kubelet's permission to pull from ECR.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/manage-secrets.html">Use AWS Secrets Manager secrets with Amazon EKS Pods</a>. The provider for the Secrets Store CSI Driver.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">EKS Auto Mode</a>, <a href="https://docs.aws.amazon.com/eks/latest/userguide/fargate.html">AWS Fargate on EKS</a>, and <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">Gateway API in EKS Auto Mode</a>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/architecture/">Cluster Architecture</a> and <a href="https://kubernetes.io/docs/concepts/overview/components/">Kubernetes Components</a>. The control plane, nodes, and each component's job.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/architecture/controller/">Controllers</a> and <a href="https://kubernetes.io/docs/concepts/extend-kubernetes/operator/">Operator pattern</a>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pods</a>. Pods, Pod templates, static Pods, and not creating Pods directly.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a> and <a href="https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/">ReplicaSet</a>. Replicas, revisions, and rollback.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a> and <a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Jobs</a>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/">Services, Load Balancing, and Networking</a>, <a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>, <a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlices</a>, and <a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS for Services and Pods</a>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">Gateway API</a> and <a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/security/service-accounts/">Service Accounts</a> and <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The kubelet pulling images, and <code>imagePullSecrets</code>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a>. How Secrets are used and stored.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/architecture/nodes/">Nodes</a>, <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/">Kubernetes Scheduler</a>, <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/">Assigning Pods to Nodes</a>, and <a href="https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/">Node Autoscaling</a>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/cluster-administration/logging/">Logging Architecture</a>. kubectl logs, and no native log storage.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a>. Metric targets and metrics-server.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/object-management/">Kubernetes Object Management</a>. Declarative configuration with kubectl apply.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>, <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/">Labels and Selectors</a>, and <a href="https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/">Custom Resources</a>.</li>
+      <li><a href="https://gateway-api.sigs.k8s.io/docs/concepts/api-overview/">Gateway API Overview</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. The three kinds and who owns each.</li>
+      <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. Helm Authors, helm.sh. Releases, upgrade, and rollback.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/intro">What is Terraform</a>. HashiCorp, developer.hashicorp.com.</li>
+      <li><a href="https://www.cncf.io/training/certification/kcna/">Kubernetes and Cloud Native Associate (KCNA)</a>. Cloud Native Computing Foundation, cncf.io. Exam domains and weights, read 2026-12-24.</li>
+    </ul>
+    <h3><a href="module-00-orientation/lesson-03-local-cluster.html">Module 0, Lesson 3: A local cluster that answers a request</a></h3>
+    <ul>
+      <li><a href="https://kind.sigs.k8s.io/">kind</a>. The Kubernetes Authors, kind.sigs.k8s.io. What kind is, what it was designed for, and kubeadm.</li>
+      <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">kind Quick Start</a>. The Kubernetes Authors, kind.sigs.k8s.io. Creating and deleting clusters by name, and context names.</li>
+      <li><a href="https://github.com/kubernetes-sigs/cloud-provider-kind">cloud-provider-kind README</a>. Kubernetes SIGs, github.com. Keeping it running, Gateway API support, and why macOS needs <code>sudo</code>.</li>
+      <li><a href="https://minikube.sigs.k8s.io/docs/">minikube documentation</a> and <a href="https://minikube.sigs.k8s.io/docs/drivers/">Drivers</a>. The Kubernetes Authors, minikube.sigs.k8s.io.</li>
+      <li><a href="https://docs.k3s.io/">K3s documentation</a>. K3s Project Authors, docs.k3s.io. Single binary, default datastore, and target uses.</li>
+      <li><a href="https://k3d.io/stable/">k3d</a>. k3d Authors, k3d.io. A wrapper that runs k3s in Docker.</li>
+      <li><a href="https://docs.docker.com/desktop/use-desktop/kubernetes/">Explore the Kubernetes view</a>. Docker, docs.docker.com. Docker Desktop's built-in cluster and its two provisioners.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Selectors, and what ClusterIP means.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>. The Kubernetes Authors, kubernetes.io. The recommendation to use Gateway, and the frozen API.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">Gateway API</a>. The Kubernetes Authors, kubernetes.io. The three kinds, and Gateway API as an add-on.</li>
+      <li><a href="https://gateway-api.sigs.k8s.io/docs/concepts/api-overview/">Gateway API Overview</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. What a Gateway and a route each describe.</li>
+      <li><a href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/">Ingress NGINX Retirement: What You Need to Know</a>. Tabitha Sable, Kubernetes Blog, 11 November 2025. The official retirement announcement and its March 2026 date.</li>
+      <li><a href="https://github.com/kubernetes/ingress-nginx">kubernetes/ingress-nginx</a>. Kubernetes, github.com. The archived repository and its retirement notice.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/alb.html">Use an Application Load Balancer for Amazon ECS</a> and <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-rules.html">Listener rules for your Application Load Balancer</a>. Amazon Web Services. The ECS side of the comparison.</li>
+    </ul>
+    <h3><a href="module-01-building-blocks/lesson-01-reconciliation.html">Module 1, Lesson 1: Reconciliation: you declare, the cluster converges</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/">Objects in Kubernetes</a>. The Kubernetes Authors, kubernetes.io. Spec, status, and desired state.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/architecture/controller/">Controllers</a>. The Kubernetes Authors, kubernetes.io. Control loops and the thermostat comparison.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/">ReplicaSet</a>. The Kubernetes Authors, kubernetes.io. Purpose, and how Pods record their owner.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. ReplicaSet naming and the pod-template-hash.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/">Pod Lifecycle</a>. The Kubernetes Authors, kubernetes.io. Container restarts and CrashLoopBackOff.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">Amazon ECS services</a>. Amazon Web Services, ECS Developer Guide. The service scheduler replacing stopped tasks.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-revision.html">Amazon ECS service revisions</a>. Amazon Web Services, ECS Developer Guide. What a service revision records.</li>
+    </ul>
+    <h3><a href="module-01-building-blocks/lesson-02-pods-deployments-services.html">Module 1, Lesson 2: Pods, Deployments, and Services</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pods</a>. The Kubernetes Authors, kubernetes.io. Smallest deployable unit, shared network, why bare Pods are rare.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. Rolling updates and the 25% defaults.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Selectors, named target ports, Service types, headless Services.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlices</a>. The Kubernetes Authors, kubernetes.io. What backs a Service, and the service-name label.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS for Services and Pods</a>. The Kubernetes Authors, kubernetes.io. Service names, search lists, headless records.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/">kubectl port-forward</a>. The Kubernetes Authors, kubernetes.io. Forwarding a local port, and how a Pod is picked.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/">kubectl exec</a>. The Kubernetes Authors, kubernetes.io. Running a command in a container.</li>
+      <li><a href="https://kind.sigs.k8s.io/docs/user/loadbalancer/">LoadBalancer</a>. The kind Authors, kind.sigs.k8s.io. cloud-provider-kind for LoadBalancer Services.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html">Amazon ECS task definitions</a>. Amazon Web Services, ECS Developer Guide. What a task definition describes.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-networking-awsvpc.html">Task networking with awsvpc</a>. Amazon Web Services, ECS Developer Guide. One network interface per task, localhost between containers.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html">Amazon ECS rolling deployments</a>. Amazon Web Services, ECS Developer Guide. Minimum healthy percent and maximum percent.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect</a>. Amazon Web Services, ECS Developer Guide. Short names between services.</li>
+    </ul>
+    <h3><a href="module-01-building-blocks/lesson-03-config-and-labels.html">Module 1, Lesson 3: ConfigMaps, Secrets, namespaces, and labels</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. Env and volume use, and which one updates.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a>. The Kubernetes Authors, kubernetes.io. Stored unencrypted by default, and who can read them.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/security/secrets-good-practices/">Good practices for Kubernetes Secrets</a>. The Kubernetes Authors, kubernetes.io. Least-privilege access and encryption at rest.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/">Encrypting Confidential Data at Rest</a>. The Kubernetes Authors, kubernetes.io. Encrypting Secret data in etcd.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>. The Kubernetes Authors, kubernetes.io. Scope for names, and cluster-wide objects.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/network-policies/">Network Policies</a>. The Kubernetes Authors, kubernetes.io. Pods are not isolated by default.</li>
+      <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>. The Kubernetes Authors, kubernetes.io. A Role is scoped to a namespace.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/">Labels and Selectors</a>. The Kubernetes Authors, kubernetes.io. Equality-based and set-based selectors.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">Recommended Labels</a>. The Kubernetes Authors, kubernetes.io. The app.kubernetes.io keys.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/">Annotations</a>. The Kubernetes Authors, kubernetes.io. Non-identifying metadata.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/taskdef-envfiles.html">Pass an individual environment variable to an Amazon ECS container</a>. Amazon Web Services, ECS Developer Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html">Pass sensitive data to an Amazon ECS container</a>. Amazon Web Services, ECS Developer Guide. Secrets Manager and Parameter Store.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/envelope-encryption.html">Default envelope encryption for all Kubernetes API data</a>. Amazon Web Services, EKS User Guide.</li>
+    </ul>
+    <h3><a href="module-01-building-blocks/lesson-04-probes-and-resources.html">Module 1, Lesson 4: Probes, requests, and limits</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, Readiness, and Startup Probes</a>. The Kubernetes Authors, kubernetes.io. What each probe is for and what a failure causes.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/">Configure Liveness, Readiness and Startup Probes</a>. The Kubernetes Authors, kubernetes.io. Probe fields, and startup probes for slow containers.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. The Kubernetes Authors, kubernetes.io. Requests, limits, units, throttling, and OOM kills.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/">Pod Quality of Service Classes</a>. The Kubernetes Authors, kubernetes.io. The rules for each class.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/">Node-pressure Eviction</a>. The Kubernetes Authors, kubernetes.io. Which Pods are evicted first.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/">Kubernetes Scheduler</a>. The Kubernetes Authors, kubernetes.io. Filtering and scoring nodes.</li>
+      <li><a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">Control Group v2</a>. The Linux kernel documentation, docs.kernel.org. The <code>cpu.max</code> and <code>cpu.stat</code> files.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/healthcheck.html">Container health checks</a>. Amazon Web Services, ECS Developer Guide. What an unhealthy container causes in a service.</li>
+      <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html">Health checks for target groups</a>. Amazon Web Services, Application Load Balancers guide. Routing only to healthy targets.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">Task definition parameters</a>. Amazon Web Services, ECS Developer Guide. cpu, memory, and memoryReservation.</li>
+    </ul>
+    <h3><a href="module-01-building-blocks/lesson-05-break-and-fix.html">Module 1, Lesson 5: Break and fix: four ways a Pod fails</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/">Debug Pods</a>. The Kubernetes Authors, kubernetes.io. The order of questions, and why a Pod stays Pending.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/">Debug Running Pods</a>. The Kubernetes Authors, kubernetes.io. Logs, and logs from a previous container.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/">Pod Lifecycle</a>. The Kubernetes Authors, kubernetes.io. Restart backoff and CrashLoopBackOff.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. ImagePullBackOff and its retry delay.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pods</a>. The Kubernetes Authors, kubernetes.io. Which fields of a Pod can be updated.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. The Kubernetes Authors, kubernetes.io. Memory limits and OOM kills.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/">Kubernetes Scheduler</a>. The Kubernetes Authors, kubernetes.io. How nodes are filtered by requests.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/stopped-task-errors.html">Viewing Amazon ECS stopped task errors</a>. Amazon Web Services, ECS Developer Guide. Stopped reasons.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-event-messages.html">Amazon ECS service event messages</a>. Amazon Web Services, ECS Developer Guide. Service events.</li>
+    </ul>
+    <h3><a href="module-02-manifests/lesson-01-score-tracker-images.html">Module 2, Lesson 1: Meet the score tracker and build its images</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. Image names, the default pull policy for each kind of tag, and the warning about <code>:latest</code>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. A rollout starts only when the Pod template changes.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. Keeping configuration apart from the image.</li>
+      <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">Quick Start</a>. The kind Authors, kind.sigs.k8s.io. Loading an image into a cluster, and checking a node with <code>crictl</code>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">Amazon ECS task definition parameters for Fargate</a>. Amazon Web Services, ECS Developer Guide. The <code>image</code>, <code>environment</code>, and <code>secrets</code> fields.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. Amazon Web Services, ECR User Guide. Immutable tags.</li>
+      <li><a href="https://docs.docker.com/build/cache/">Docker build cache</a>. Docker Inc., docs.docker.com. Why the order of instructions decides what gets rebuilt.</li>
+      <li><a href="https://nodejs.org/api/typescript.html">Modules: TypeScript</a>. Node.js contributors, nodejs.org. Running TypeScript files with type stripping.</li>
+    </ul>
+    <h3><a href="module-02-manifests/lesson-02-postgres-statefulset.html">Module 2, Lesson 2: Postgres with a StatefulSet and a volume</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a>. The Kubernetes Authors, kubernetes.io. Sticky identity, ordinals, the headless Service requirement, and volumes kept on scale-down.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Headless Services.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/">DNS for Services and Pods</a>. The Kubernetes Authors, kubernetes.io. The DNS name a Pod gets from its hostname and subdomain.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">Persistent Volumes</a>. The Kubernetes Authors, kubernetes.io. Claims, volumes, access modes, and reclaim policy.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/storage-classes/">Storage Classes</a>. The Kubernetes Authors, kubernetes.io. Default class, provisioners, and volume binding mode.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/dynamic-provisioning/">Dynamic Volume Provisioning</a>. The Kubernetes Authors, kubernetes.io. Volumes created on demand.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a>. The Kubernetes Authors, kubernetes.io. Stored unencrypted by default.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">Configure a Security Context for a Pod or Container</a>. The Kubernetes Authors, kubernetes.io. What <code>fsGroup</code> does to a volume.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/">Configure Liveness, Readiness and Startup Probes</a>. The Kubernetes Authors, kubernetes.io. Exec probes.</li>
+      <li><a href="https://www.postgresql.org/docs/18/creating-cluster.html">Creating a Database Cluster</a>. The PostgreSQL Global Development Group, postgresql.org. Setup refuses a non-empty directory, and the advice to use a directory inside a mount point.</li>
+      <li><a href="https://github.com/docker-library/docs/blob/master/postgres/README.md">postgres image documentation</a>. Docker Official Images, github.com/docker-library. The setup variables only apply to an empty data directory.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ebs-volumes.html">Use Amazon EBS volumes with Amazon ECS</a>. Amazon Web Services, ECS Developer Guide. One volume attached per task.</li>
+    </ul>
+    <h3><a href="module-02-manifests/lesson-03-api-gateway-route.html">Module 2, Lesson 3: The api behind a Gateway route</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. String values in <code>data</code>.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/">Configure a Pod to Use a ConfigMap</a>. The Kubernetes Authors, kubernetes.io. <code>envFrom</code>.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">Configure a Security Context for a Pod or Container</a>. The Kubernetes Authors, kubernetes.io. The fields at Pod and container level.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/security/pod-security-standards/">Pod Security Standards</a>. The Kubernetes Authors, kubernetes.io. What the Restricted profile requires.</li>
+      <li><a href="https://kubernetes.io/docs/reference/node/seccomp/">Seccomp and Kubernetes</a>. The Kubernetes Authors, kubernetes.io. The <code>RuntimeDefault</code> profile.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, Readiness, and Startup Probes</a>. The Kubernetes Authors, kubernetes.io. What each probe does on failure.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. The Kubernetes Authors, kubernetes.io. Requests and the memory limit.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlices</a>. The Kubernetes Authors, kubernetes.io. The ready condition on an endpoint.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">Gateway API</a>. The Kubernetes Authors, kubernetes.io. The three resource kinds.</li>
+      <li><a href="https://gateway-api.sigs.k8s.io/docs/concepts/roles-and-personas/">Roles and Personas</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. Infrastructure provider, cluster operator, application developer.</li>
+      <li><a href="https://gateway-api.sigs.k8s.io/reference/api-types/httproute/">HTTPRoute</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. <code>parentRefs</code>, <code>backendRefs</code>, and the default match.</li>
+      <li><a href="https://kind.sigs.k8s.io/docs/user/loadbalancer/">LoadBalancer</a>. The kind Authors, kind.sigs.k8s.io. What cloud-provider-kind does.</li>
+      <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html">What is an Application Load Balancer?</a> Amazon Web Services, Elastic Load Balancing User Guide. Listeners, rules, and target groups.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html">Use load balancing to distribute Amazon ECS service traffic</a>. Amazon Web Services, ECS Developer Guide. How a service registers tasks.</li>
+    </ul>
+    <h3><a href="module-02-manifests/lesson-04-cronjobs.html">Module 2, Lesson 4: CronJobs for scores and standings</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a>. The Kubernetes Authors, kubernetes.io. Schedule syntax, time zones, concurrency policy, starting deadline, history limits, suspension, and the advice that Jobs be idempotent.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Jobs</a>. The Kubernetes Authors, kubernetes.io. <code>backoffLimit</code>, <code>activeDeadlineSeconds</code>, and the allowed restart policies.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/">kubectl create job</a>. The Kubernetes Authors, kubernetes.io. The <code>--from</code> flag.</li>
+      <li><a href="https://www.postgresql.org/docs/18/explicit-locking.html">Explicit Locking</a>. The PostgreSQL Global Development Group, postgresql.org. Advisory locks.</li>
+      <li><a href="https://www.postgresql.org/docs/18/sql-insert.html">INSERT</a>. The PostgreSQL Global Development Group, postgresql.org. <code>ON CONFLICT DO UPDATE</code>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tasks-scheduled-eventbridge-scheduler.html">Using Amazon EventBridge Scheduler to schedule Amazon ECS tasks</a>. Amazon Web Services, ECS Developer Guide. Scheduled tasks.</li>
+      <li><a href="https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html">What is Amazon EventBridge Scheduler?</a> Amazon Web Services, EventBridge Scheduler User Guide. At-least-once delivery and retries.</li>
+    </ul>
+    <h3><a href="module-02-manifests/lesson-05-rollouts-break-and-fix.html">Module 2, Lesson 5: Rollouts, rollbacks, and break and fix</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. What starts a rollout, <code>maxSurge</code> and <code>maxUnavailable</code> and their rounding, revision history, and the progress deadline.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. Environment variables from a ConfigMap aren't updated in a running container.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/">kubectl rollout restart</a>. The Kubernetes Authors, kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_undo/">kubectl rollout undo</a>. The Kubernetes Authors, kubernetes.io. Including <code>--to-revision</code>.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/">Declarative Management of Kubernetes Objects Using Configuration Files</a>. The Kubernetes Authors, kubernetes.io. The last-applied-configuration annotation.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Selectors.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlices</a>. The Kubernetes Authors, kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/">Debug Services</a>. The Kubernetes Authors, kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">Persistent Volumes</a>. The Kubernetes Authors, kubernetes.io. Claims and binding.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/storage-classes/">Storage Classes</a>. The Kubernetes Authors, kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html">Deploy Amazon ECS services by replacing tasks</a>. Amazon Web Services, ECS Developer Guide. <code>minimumHealthyPercent</code> and <code>maximumPercent</code>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">How the Amazon ECS deployment circuit breaker detects failures</a>. Amazon Web Services, ECS Developer Guide. Automatic rollback.</li>
+    </ul>
+    <h3><a href="module-03-helm/lesson-01-manifests-to-chart.html">Module 3, Lesson 1: From manifests to a chart</a></h3>
+    <ul>
+      <li><a href="https://helm.sh/docs/topics/charts/">Charts</a>. The Helm Authors, helm.sh. Chart layout, <code>Chart.yaml</code> fields, <code>version</code> and <code>appVersion</code>.</li>
+      <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. The Helm Authors, helm.sh. Charts, repositories, and releases.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/builtin_objects/">Built-in Objects</a>. The Helm Authors, helm.sh. <code>.Release</code>, <code>.Values</code>, <code>.Chart</code>.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/named_templates/">Named Templates</a>. The Helm Authors, helm.sh. <code>define</code>, <code>include</code>, underscore files, global template names.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/control_structures/">Flow Control</a>. The Helm Authors, helm.sh. <code>range</code>, <code>if</code>, and whitespace control.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/variables/">Variables</a>. The Helm Authors, helm.sh. Template variables and <code>$</code> as the root.</li>
+      <li><a href="https://helm.sh/docs/chart_best_practices/labels/">Labels and Annotations</a>. The Helm Authors, helm.sh. The recommended label set.</li>
+      <li><a href="https://helm.sh/docs/chart_best_practices/pods/">Pods and PodTemplates</a>. The Helm Authors, helm.sh. Declaring selectors, and not selecting on labels that change.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_template/">helm template</a>. The Helm Authors, helm.sh. Local rendering with no server-side validation.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_lint/">helm lint</a>. The Helm Authors, helm.sh. What the linter checks.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. The label selector is immutable after creation.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/names/">Object Names and IDs</a>. The Kubernetes Authors, kubernetes.io. The 63-character limit on label-style names.</li>
+    </ul>
+    <h3><a href="module-03-helm/lesson-02-values-per-environment.html">Module 3, Lesson 2: Values per environment</a></h3>
+    <ul>
+      <li><a href="https://helm.sh/docs/chart_best_practices/values/">Values</a>. The Helm Authors, helm.sh. Naming, structure, and documenting values.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/function_list/">Template Function List</a>. The Helm Authors, helm.sh. <code>required</code>, <code>fail</code>, <code>default</code>, <code>toYaml</code>, <code>has</code>.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/control_structures/">Flow Control</a>. The Helm Authors, helm.sh. <code>if</code>, <code>else</code>, and whitespace control.</li>
+      <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. The Helm Authors, helm.sh. <code>--values</code> and <code>--set</code>, the format and limits of <code>--set</code>, stored values.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. The Helm Authors, helm.sh. Right-most file and right-most <code>--set</code> take priority.</li>
+      <li><a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Chart Development Tips and Tricks</a>. The Helm Authors, helm.sh. Rolling a Deployment automatically with a checksum annotation.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. Environment variables from a ConfigMap need a Pod restart to change.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. Tags can move, digests are fixed.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html">Pass sensitive data to an Amazon ECS container</a>. Amazon Web Services, ECS Developer Guide. Referencing secrets from a task definition.</li>
+    </ul>
+    <h3><a href="module-03-helm/lesson-03-install-upgrade-rollback.html">Module 3, Lesson 3: Install, upgrade, rollback</a></h3>
+    <ul>
+      <li><a href="https://helm.sh/docs/helm/helm_install/">helm install</a>. The Helm Authors, helm.sh. <code>--wait</code> strategies, <code>--timeout</code>, <code>--create-namespace</code>.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. The Helm Authors, helm.sh. <code>--reuse-values</code>, <code>--history-max</code>, <code>--rollback-on-failure</code>.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_rollback/">helm rollback</a>. The Helm Authors, helm.sh. Rolling back to a revision, and the default when none is given.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_history/">helm history</a>. The Helm Authors, helm.sh. Revisions and their statuses.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_list/">helm list</a> and <a href="https://helm.sh/docs/helm/helm_get_values/">helm get values</a>. The Helm Authors, helm.sh. Reading a release.</li>
+      <li><a href="https://helm.sh/docs/topics/advanced/">Advanced Helm Techniques</a>. The Helm Authors, helm.sh. Storage backends: Secrets by default, <code>HELM_DRIVER</code>.</li>
+      <li><a href="https://helm.sh/docs/overview/">Helm 4 Overview</a>. The Helm Authors, helm.sh. kstatus, server-side apply, and the renamed flags.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/notes_files/">Creating a NOTES.txt File</a>. The Helm Authors, helm.sh. Post-install notes as a template.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">How the Amazon ECS deployment circuit breaker detects failures</a>. Amazon Web Services, ECS Developer Guide. Automatic rollback to the last completed deployment.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. Rolling updates keep old Pods until new ones are ready.</li>
+    </ul>
+    <h3><a href="module-03-helm/lesson-04-third-party-charts.html">Module 3, Lesson 4: Third-party charts, and two releases side by side</a></h3>
+    <ul>
+      <li><a href="https://github.com/kubernetes-sigs/metrics-server">Kubernetes Metrics Server</a>. Kubernetes SIG Instrumentation, github.com. Requirements, the Helm chart, and the <code>--kubelet-insecure-tls</code> flag.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/">Resource metrics pipeline</a>. The Kubernetes Authors, kubernetes.io. Where <code>kubectl top</code> gets its numbers.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a>. The Kubernetes Authors, kubernetes.io. The algorithm, tolerance, the stabilization window, and removing <code>spec.replicas</code>.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/">HorizontalPodAutoscaler Walkthrough</a>. The Kubernetes Authors, kubernetes.io. Generating load from a Pod in the cluster.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/">kubectl top</a>. The Kubernetes Authors, kubernetes.io. Resource usage for Pods and nodes.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a>. The Kubernetes Authors, kubernetes.io. Volumes are kept when a StatefulSet is deleted.</li>
+      <li><a href="https://helm.sh/docs/topics/chart_repository/">The Chart Repository Guide</a>. The Helm Authors, helm.sh. What a chart repository is.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_show_values/">helm show values</a> and <a href="https://helm.sh/docs/helm/helm_repo_add/">helm repo add</a>. The Helm Authors, helm.sh. Inspecting a chart before installing it.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. The Helm Authors, helm.sh. <code>--version</code> and the default of the latest chart.</li>
+      <li><a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Chart Development Tips and Tricks</a>. The Helm Authors, helm.sh. Install or upgrade with one command.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_uninstall/">helm uninstall</a>. The Helm Authors, helm.sh. What uninstalling removes.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-autoscaling-targettracking.html">Use a target metric to scale Amazon ECS services</a>. Amazon Web Services, ECS Developer Guide. Target tracking scaling policies.</li>
+    </ul>
+    <h3><a href="module-03-helm/lesson-05-kustomize-break-and-fix.html">Module 3, Lesson 5: Kustomize in ten minutes, and break and fix</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/">Declarative Management of Kubernetes Objects Using Kustomize</a>. The Kubernetes Authors, kubernetes.io. Bases, overlays, and Kustomize inside kubectl.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_kustomize/">kubectl kustomize</a>. The Kubernetes Authors, kubernetes.io. Building a kustomization directory.</li>
+      <li><a href="https://kubectl.docs.kubernetes.io/guides/introduction/kustomize/">Introduction to Kustomize</a>. Kubernetes SIG CLI, kubectl.docs.kubernetes.io. The template-free approach.</li>
+      <li><a href="https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/">The Kustomization File</a>. Kubernetes SIG CLI, kubectl.docs.kubernetes.io. <code>namespace</code>, <code>images</code>, <code>replicas</code>, <code>patches</code>.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/">Kustomize</a> and <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/helm/">Helm</a>. The Argo CD Authors, argo-cd.readthedocs.io. How Argo CD uses each tool.</li>
+      <li><a href="https://fluxcd.io/flux/components/kustomize/kustomizations/">Kustomization</a>. The Flux Authors, fluxcd.io. Flux building and applying Kustomize folders.</li>
+      <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. The Helm Authors, helm.sh. The format and limits of <code>--set</code>.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/function_list/">Template Function List</a>. The Helm Authors, helm.sh. <code>required</code> and <code>fail</code>.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_get_values/">helm get values</a>. The Helm Authors, helm.sh. Reading the values of any revision.</li>
+    </ul>
+    <h3><a href="module-04-eks/lesson-01-terraform-state-budget.html">Module 4, Lesson 1: Terraform refresher, your state bucket, and a budget alert</a></h3>
+    <ul>
+      <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend Type: s3</a>. HashiCorp, Terraform documentation. <code>use_lockfile</code>, the versioning recommendation, and the deprecation of DynamoDB locking.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/state">State</a>. HashiCorp, Terraform documentation. What state is for.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/state/remote">State: Remote Storage</a>. HashiCorp, Terraform documentation. Why teams store state remotely.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/state/locking">State: Locking</a>. HashiCorp, Terraform documentation. When Terraform locks state.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/manage-sensitive-data">Manage sensitive data in your configuration</a>. HashiCorp, Terraform documentation. Sensitive values in state.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/backend">Backend block configuration overview</a>. HashiCorp, Terraform documentation. Partial configuration and <code>-backend-config</code>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/providers">Providers</a>. HashiCorp, Terraform documentation. Plugins that talk to APIs.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/modules">Modules overview</a>. HashiCorp, Terraform documentation. Containers for resources used together.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands/plan">terraform plan</a> and <a href="https://developer.hashicorp.com/terraform/cli/commands/apply">terraform apply</a>. HashiCorp, Terraform CLI documentation.</li>
+      <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping.html">AWS CDK bootstrapping</a>. Amazon Web Services, AWS CDK Developer Guide. What the bootstrap stack contains.</li>
+      <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/constructs.html">AWS CDK Constructs</a>. Amazon Web Services, AWS CDK Developer Guide. L1 constructs and <code>CfnBucket</code>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html">Retaining multiple versions of objects with S3 Versioning</a>. Amazon Web Services, Amazon S3 User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html">Blocking public access to your Amazon S3 storage</a>. Amazon Web Services, Amazon S3 User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. Amazon Web Services, Amazon ECR User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html">Managing your costs with AWS Budgets</a>. Amazon Web Services, AWS Cost Management User Guide. Actual and forecasted alerts.</li>
+      <li><a href="https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/useconsolidatedbilling-credits.html">How AWS applies credits</a>. Amazon Web Services, AWS Billing User Guide. How credits are applied.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/resources">Create and manage resources overview</a>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/values/variables">Use input variables to add module arguments</a>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/values/outputs">Use outputs to expose module data</a>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/for_each">for_each</a>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/count">count</a>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/files/dependency-lock">Dependency lock file</a>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands">Terraform CLI overview</a>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/import">Import existing infrastructure resources</a> (developer.hashicorp.com). <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket">aws_s3_bucket</a> (Terraform Registry). <a href="https://docs.aws.amazon.com/cdk/v2/guide/environments.html">Environments for the AWS CDK</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/stacks.html">Introduction to AWS CDK stacks</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/context.html">Context values and the AWS CDK</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-diff.html">cdk diff</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-deploy.html">cdk deploy</a> (AWS CDK Developer Guide). <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-encryption-faq.html">Default encryption FAQ</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html">General purpose bucket naming rules</a> (Amazon S3 User Guide). <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html">Scan images for software vulnerabilities in Amazon ECR</a> (Amazon ECR User Guide). <a href="https://aws.amazon.com/s3/pricing/">Amazon S3 pricing</a>.</li>
+      <li><a href="https://aws.amazon.com/ecr/pricing/">Amazon ECR pricing</a> (aws.amazon.com).</li>
+    </ul>
+    <h3><a href="module-04-eks/lesson-02-staging-cluster.html">Module 4, Lesson 2: The staging cluster with EKS Auto Mode</a></h3>
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. What AWS manages, node lifetime, and no SSH or SSM.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/set-builtin-node-pools.html">Enable or Disable Built-in NodePools</a>. Amazon Web Services, Amazon EKS User Guide. The <code>system</code> and <code>general-purpose</code> pools.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/tag-subnets-auto.html">Tag subnets for EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. The two role tags.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/envelope-encryption.html">Default envelope encryption for all Kubernetes API Data</a>. Amazon Web Services, Amazon EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html">Delete an AWS KMS key</a>. Amazon Web Services, AWS KMS Developer Guide. The 7 to 30 day waiting period.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html">Cluster API server endpoint</a>. Amazon Web Services, Amazon EKS User Guide. Public endpoint secured by IAM and RBAC.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html">Send control plane logs to CloudWatch Logs</a>. Amazon Web Services, Amazon EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html">Simplify node lifecycle with managed node groups</a>. Amazon Web Services, Amazon EKS User Guide. Instances in an Auto Scaling group in your account.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/fargate.html">Simplify compute management with AWS Fargate</a>. Amazon Web Services, Amazon EKS User Guide. Fargate profiles, and no DaemonSets.</li>
+      <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html">NAT gateway basics</a>. Amazon Web Services, Amazon VPC User Guide. What happens when zones share one gateway.</li>
+      <li><a href="https://aws.amazon.com/eks/pricing/">Amazon EKS pricing</a>. Amazon Web Services. Per-cluster fee by support tier, and the Auto Mode fee. Read on 2026-12-24.</li>
+      <li><a href="https://aws.amazon.com/ecs/pricing/">Amazon ECS pricing</a>. Amazon Web Services. No additional charge for orchestration. Read on 2026-12-24.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">Amazon ECS clusters</a>. Amazon Web Services, ECS Developer Guide. Clusters and capacity providers.</li>
+      <li><a href="https://github.com/terraform-aws-modules/terraform-aws-eks">terraform-aws-modules/terraform-aws-eks</a>. Community module, GitHub. The inputs used in <code>cluster.tf</code>.</li>
+      <li><a href="https://github.com/terraform-aws-modules/terraform-aws-vpc">terraform-aws-modules/terraform-aws-vpc</a> (GitHub).</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/functions/cidrsubnet">cidrsubnet</a> (developer.hashicorp.com).</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/autoscaling.html">Scale cluster compute with Karpenter and Cluster Autoscaler</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html">Use Kubernetes volume storage with Amazon EBS</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html">Route internet traffic with AWS Load Balancer Controller</a>.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-agent-setup.html">Set up the Amazon EKS Pod Identity Agent</a> (Amazon EKS User Guide).</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html">View Amazon EKS networking requirements for VPC and subnets</a> (Amazon EKS User Guide).</li>
+      <li><a href="https://aws.amazon.com/kms/pricing/">AWS KMS pricing</a>.</li>
+      <li><a href="https://aws.amazon.com/fargate/pricing/">AWS Fargate pricing</a> (aws.amazon.com).</li>
+    </ul>
+    <h3><a href="module-04-eks/lesson-03-ecr-and-access.html">Module 4, Lesson 3: Images to ECR, and who can reach the cluster</a></h3>
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html">Private registry authentication in Amazon ECR</a>. Amazon Web Services, Amazon ECR User Guide. <code>get-login-password</code> and the 12-hour token.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-multi-architecture-image.html">Pushing a multi-architecture image to an Amazon ECR private repository</a>. Amazon Web Services, Amazon ECR User Guide. Manifest lists.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. Amazon Web Services, Amazon ECR User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/set-builtin-node-pools.html">Enable or Disable Built-in NodePools</a>. Amazon Web Services, Amazon EKS User Guide. The general-purpose pool uses amd64 only.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a>. Amazon Web Services, Amazon EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">Review access policy permissions</a>. Amazon Web Services, Amazon EKS User Guide. The AWS-maintained access policies.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auth-configmap.html">Grant IAM users access to Kubernetes with a ConfigMap</a>. Amazon Web Services, Amazon EKS User Guide. The deprecation notice for <code>aws-auth</code>.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html">Connect kubectl to an EKS cluster by creating a kubeconfig file</a>. Amazon Web Services, Amazon EKS User Guide. <code>update-kubeconfig</code> and <code>get-token</code>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/">Organizing Cluster Access Using kubeconfig Files</a>. The Kubernetes Authors, kubernetes.io. The default file and the <code>KUBECONFIG</code> variable.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. Tags and digests.</li>
+      <li><a href="https://docs.docker.com/build/building/multi-platform/">Multi-platform builds</a>. Docker, Docker documentation. Why architecture matters, and how a multi-platform image is structured.</li>
+      <li><a href="https://docs.docker.com/build/metadata/attestations/">Build attestations</a>.</li>
+      <li><a href="https://docs.docker.com/reference/cli/docker/buildx/build/">docker buildx build</a> (Docker documentation).</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">Amazon ECS task IAM role</a> (ECS Developer Guide).</li>
+    </ul>
+    <h3><a href="module-04-eks/lesson-04-rds-secrets-manager.html">Module 4, Lesson 4: RDS and Secrets Manager</a></h3>
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html">Password management with Amazon RDS and AWS Secrets Manager</a>. Amazon Web Services, Amazon RDS User Guide. Generation, seven-day rotation, and deletion with the instance.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html">Using SSL with a PostgreSQL DB instance</a>. Amazon Web Services, Amazon RDS User Guide. <code>rds.force_ssl</code> and certificate verification.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html">Deleting a DB instance</a>. Amazon Web Services, Amazon RDS User Guide. Final snapshots and retained backups.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/sec-group-reqs.html">View Amazon EKS security group requirements for clusters</a>. Amazon Web Services, Amazon EKS User Guide. The cluster security group.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/create-storage-class.html">Create a storage class</a>. Amazon Web Services, Amazon EKS User Guide. The Auto Mode provisioner, and that no StorageClass is created for you.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html">Use Kubernetes volume storage with Amazon EBS</a>. Amazon Web Services, Amazon EKS User Guide. The EBS CSI driver on other clusters.</li>
+      <li><a href="https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volumes.html">Amazon EBS volumes</a>. Amazon Web Services, Amazon EBS User Guide. Volumes and Availability Zones.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">Persistent Volumes</a>. The Kubernetes Authors, kubernetes.io. Unbound claims.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/storage-classes/">Storage Classes</a>. The Kubernetes Authors, kubernetes.io. Default class and volume binding mode.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/manage-sensitive-data">Manage sensitive data in your configuration</a>. HashiCorp, Terraform documentation. Sensitive values in state.</li>
+    </ul>
+    <h3><a href="module-04-eks/lesson-05-pod-identity.html">Module 4, Lesson 5: Pod Identity: AWS access for a Pod</a></h3>
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">Learn how EKS Pod Identity grants pods access to AWS services</a>. Amazon Web Services, Amazon EKS User Guide. The problem it solves.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">Understand how EKS Pod Identity works</a>. Amazon Web Services, Amazon EKS User Guide. Injected variables, the agent, and the ECS comparison.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html">Assign an IAM role to a Kubernetes service account</a>. Amazon Web Services, Amazon EKS User Guide. The trust policy, and names that don't exist yet.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-agent-setup.html">Set up the Amazon EKS Pod Identity Agent</a>. Amazon Web Services, Amazon EKS User Guide. Built in on Auto Mode.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/service-accounts.html">Granting Kubernetes workloads access to AWS using service accounts</a>. Amazon Web Services, Amazon EKS User Guide. Pod Identity compared with IRSA, and the recommendation.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html">IAM roles for service accounts</a>. Amazon Web Services, Amazon EKS User Guide. IRSA and the OIDC provider.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/associate-service-account-role.html">Assign IAM roles to Kubernetes service accounts</a>. Amazon Web Services, Amazon EKS User Guide. The IRSA annotation.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">Amazon ECS task IAM role</a>. Amazon Web Services, ECS Developer Guide. The task role and its trust policy.</li>
+      <li><a href="https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html">Container credential provider</a>. Amazon Web Services, AWS SDKs and Tools Reference Guide. How SDKs use the two variables.</li>
+      <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html">Policy evaluation logic</a>. Amazon Web Services, IAM User Guide. Default deny.</li>
+      <li><a href="https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html">Amazon SNS email subscription setup and management</a> (Amazon SNS Developer Guide).</li>
+    </ul>
+    <h3><a href="module-04-eks/lesson-06-gateway-load-balancer.html">Module 4, Lesson 6: A Gateway on a load balancer</a></h3>
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">Configure the Kubernetes Gateway API in EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. Enabling the feature, the two controllers, the AWS resource types, and who manages what.</li>
+      <li><a href="https://gateway-api.sigs.k8s.io/reference/api-types/gatewayclass/">GatewayClass</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. <code>controllerName</code> and <code>parametersRef</code>.</li>
+      <li><a href="https://gateway-api.sigs.k8s.io/reference/api-types/gateway/">Gateway</a> and <a href="https://gateway-api.sigs.k8s.io/reference/api-types/httproute/">HTTPRoute</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io.</li>
+      <li><a href="https://gateway-api.sigs.k8s.io/guides/user-guides/tls/">TLS Configuration</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. TLS on Gateway listeners.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>. The Kubernetes Authors, kubernetes.io. The Ingress API is frozen, and Gateway is recommended.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html">Route internet traffic with AWS Load Balancer Controller</a>. Amazon Web Services, Amazon EKS User Guide. What the controller creates for an Ingress and for a Service.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/alb-ingress.html">Route application and HTTP traffic with Application Load Balancers</a>. Amazon Web Services, Amazon EKS User Guide. The scheme annotation.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html">Use load balancing to distribute Amazon ECS service traffic</a>. Amazon Web Services, ECS Developer Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/acm-overview.html">What is AWS Certificate Manager?</a>. Amazon Web Services, ACM User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-alb.html">Create an IngressClass to configure an Application Load Balancer</a> (Amazon EKS User Guide).</li>
+      <li><a href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-to-elb-load-balancer.html">Routing traffic to an ELB load balancer</a> (Amazon Route 53 Developer Guide).</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/">kubectl wait</a> (kubernetes.io).</li>
+    </ul>
+    <h3><a href="module-04-eks/lesson-07-deploy-break-and-fix.html">Module 4, Lesson 7: Deploy the chart, and break and fix</a></h3>
+    <ul>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. Helm Authors, helm.sh. <code>--install</code> and <code>--wait</code>.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_uninstall/">helm uninstall</a>. Helm Authors, helm.sh.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/">kubectl create job</a>. The Kubernetes Authors, kubernetes.io. Jobs from a CronJob.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_run/">kubectl run</a>. The Kubernetes Authors, kubernetes.io. <code>--overrides</code>.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. Nodes for unschedulable Pods, and hidden managed instances.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">Configure the Kubernetes Gateway API in EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. Load balancer deleted with its Gateway.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">Understand how EKS Pod Identity works</a>. Amazon Web Services, Amazon EKS User Guide. The injected variables.</li>
+      <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html">Policy evaluation logic</a>. Amazon Web Services, IAM User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html">Password management with Amazon RDS and AWS Secrets Manager</a>. Amazon Web Services, Amazon RDS User Guide. Secret deleted with the instance.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">Amazon ECS task IAM role</a>. Amazon Web Services, Amazon ECS Developer Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html">Deleting a DB instance</a>. Amazon Web Services, Amazon RDS User Guide. Retained backups and billing.</li>
+      <li><a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-docker.html">Running the official Amazon ECR Public or Docker images for the AWS CLI</a>. Amazon Web Services, AWS CLI User Guide.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands/destroy">terraform destroy</a>. HashiCorp, Terraform CLI documentation.</li>
+    </ul>
+    <h3><a href="module-05-team-ready/lesson-01-namespaces-rbac.html">Module 5, Lesson 1: Namespaces and RBAC for a team</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>. The Kubernetes Authors, kubernetes.io. Roles, bindings, additive rules, RoleBinding to a ClusterRole, and the user-facing roles.</li>
+      <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/authentication/">Authenticating</a>. The Kubernetes Authors, kubernetes.io. Users, groups, and why there is no user object.</li>
+      <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/authorization/">Authorization</a>. The Kubernetes Authors, kubernetes.io. How a request is authorized.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/security/service-accounts/">Service Accounts</a>. The Kubernetes Authors, kubernetes.io. What a ServiceAccount is for.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/">kubectl auth can-i</a>. The Kubernetes Authors, kubernetes.io. The command, <code>--list</code>, and <code>--as</code>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/policy/resource-quotas/">Resource Quotas</a>. The Kubernetes Authors, kubernetes.io. Namespace totals, and the requirement to declare requests and limits.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/policy/limit-range/">Limit Ranges</a>. The Kubernetes Authors, kubernetes.io. Default requests and limits per container.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a>. Amazon Web Services, EKS User Guide. What an access entry is.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policies.html">Associate access policies with access entries</a>. Amazon Web Services, EKS User Guide. Cluster and namespace scope, and Kubernetes-only permissions.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">Review access policy permissions</a>. Amazon Web Services, EKS User Guide. What each policy allows, and the group route when none fits.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security_iam_service-with-iam.html">How Amazon ECS works with IAM</a>. Amazon Web Services, ECS Developer Guide. ECS permissions are IAM policies on the ECS API.</li>
+    </ul>
+    <h3><a href="module-05-team-ready/lesson-02-github-actions-oidc.html">Module 5, Lesson 2: GitHub Actions to staging with OIDC</a></h3>
+    <ul>
+      <li><a href="https://docs.github.com/en/actions/concepts/security/openid-connect">OpenID Connect</a>. GitHub, GitHub Docs. Why OIDC replaces long-lived cloud secrets.</li>
+      <li><a href="https://docs.github.com/en/actions/reference/security/oidc">OpenID Connect reference</a>. GitHub, GitHub Docs. The <code>sub</code> claim formats, the immutable format, and <code>id-token: write</code>.</li>
+      <li><a href="https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws">Configuring OpenID Connect in Amazon Web Services</a>. GitHub, GitHub Docs. Provider URL, audience, and the environment form of <code>sub</code>.</li>
+      <li><a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments">Managing environments for deployment</a>. GitHub, GitHub Docs. Environments, their secrets, and protection rules.</li>
+      <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html">Create an OpenID Connect identity provider in IAM</a>. Amazon Web Services, IAM User Guide. What the provider is.</li>
+      <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html">Create a role for OpenID Connect federation</a>. Amazon Web Services, IAM User Guide. The required <code>sub</code> condition for GitHub.</li>
+      <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html">Security best practices in IAM</a>. Amazon Web Services, IAM User Guide. Temporary credentials for workloads.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-push-iam.html">IAM permissions for pushing an image to an Amazon ECR private repository</a>. Amazon Web Services, ECR User Guide. The push actions.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">Review access policy permissions</a>. Amazon Web Services, EKS User Guide. What AmazonEKSEditPolicy allows, and what it leaves out.</li>
+      <li><a href="https://github.com/aws-actions/configure-aws-credentials">configure-aws-credentials</a>. Amazon Web Services, GitHub. Inputs, thumbprints, the immutable <code>sub</code> note, and the error text.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. The Helm Authors, helm.sh. <code>--install</code> and <code>--wait</code>.</li>
+    </ul>
+    <h3><a href="module-05-team-ready/lesson-03-argo-cd.html">Module 5, Lesson 3: Argo CD, and promotion by pull request</a></h3>
+    <ul>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/">Argo CD: Overview</a>. The Argo CD Authors, argo-cd.readthedocs.io. What Argo CD is.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/getting_started/">Getting Started</a>. The Argo CD Authors, argo-cd.readthedocs.io. The install command, pinned versions, and why server-side apply.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/core_concepts/">Core Concepts</a>. The Argo CD Authors, argo-cd.readthedocs.io. Target state, live state, sync status, and health.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/">Automated Sync Policy</a>. The Argo CD Authors, argo-cd.readthedocs.io. Automated sync, prune, and self-heal defaults.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/helm/">Helm</a>. The Argo CD Authors, argo-cd.readthedocs.io. <code>helm template</code> only, value files, and value precedence.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/">Declarative Setup</a>. The Argo CD Authors, argo-cd.readthedocs.io. The Application object and the deletion finalizer.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/faq/">FAQ</a>. The Argo CD Authors, argo-cd.readthedocs.io. The default polling interval.</li>
+      <li><a href="https://opengitops.dev/">OpenGitOps</a>. The OpenGitOps Project, CNCF. The four GitOps principles.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/argocd.html">Continuous Deployment with Argo CD</a>. Amazon Web Services, EKS User Guide. Argo CD as a managed EKS capability.</li>
+    </ul>
+    <h3><a href="module-05-team-ready/lesson-04-metrics-logs-autoscaling.html">Module 5, Lesson 4: Metrics, logs, and autoscaling</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a>. The Kubernetes Authors, kubernetes.io. The formula, the 15 second period, requests, <code>spec.replicas</code>, and the stabilization window.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/">Resource metrics pipeline</a>. The Kubernetes Authors, kubernetes.io. Where <code>kubectl top</code> numbers come from.</li>
+      <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/">kubectl logs</a>. The Kubernetes Authors, kubernetes.io. Selectors, <code>--since</code>, <code>--tail</code>, <code>--prefix</code>, and <code>-f</code>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/cluster-administration/logging/">Logging Architecture</a>. The Kubernetes Authors, kubernetes.io. Node-level logs and why cluster-level logging needs separate storage.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/metrics-server.html">View resource usage with the Kubernetes Metrics Server</a>. Amazon Web Services, EKS User Guide. Not deployed by default, and point-in-time only.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. Amazon Web Services, EKS User Guide. Node scaling for Pods that can't be scheduled.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html">Send control plane logs to CloudWatch Logs</a>. Amazon Web Services, EKS User Guide. The log types and where they go.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Container-Insights-EKS-logs.html">Send logs to CloudWatch Logs</a>. Amazon Web Services, CloudWatch User Guide. Fluent Bit for container logs.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html">Automatically scale your Amazon ECS service</a>. Amazon Web Services, ECS Developer Guide. Service Auto Scaling and target tracking.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html">Send Amazon ECS logs to CloudWatch</a>. Amazon Web Services, ECS Developer Guide. The <code>awslogs</code> log driver.</li>
+    </ul>
+    <h3><a href="module-05-team-ready/lesson-05-upgrades-break-and-fix.html">Module 5, Lesson 5: Upgrades, and break and fix</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/releases/version-skew-policy/">Version Skew Policy</a>. The Kubernetes Authors, kubernetes.io. The kubectl and kubelet rules, and upgrade order.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html">Understand the Kubernetes version lifecycle on EKS</a>. Amazon Web Services, EKS User Guide. Standard and extended support, the release calendar, and the default upgrade policy.</li>
+      <li><a href="https://aws.amazon.com/eks/pricing/">Amazon EKS pricing</a>. Amazon Web Services. Control plane price for standard and extended support, read on 2026-12-24.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">Update existing cluster to new Kubernetes version</a>. Amazon Web Services, EKS User Guide. The upgrade steps, one minor version at a time, and Auto Mode considerations.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-upgrade.html">Update the Kubernetes version of an EKS Auto Mode cluster</a>. Amazon Web Services, EKS User Guide. Drifted nodes, disruption controls, the 24 hour grace period, and the 21 day node lifetime.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/cluster-insights.html">Prepare for Kubernetes version upgrades with cluster insights</a>. Amazon Web Services, EKS User Guide. Upgrade insights, the refresh interval, and the custom resource gap.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/disruptions/">Disruptions</a>. The Kubernetes Authors, kubernetes.io. Voluntary and involuntary disruptions, and how budgets work.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/run-application/configure-pdb/">Specifying a Disruption Budget for your Application</a>. The Kubernetes Authors, kubernetes.io. <code>minAvailable</code> and <code>maxUnavailable</code>.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/">API-initiated Eviction</a>. The Kubernetes Authors, kubernetes.io. The Eviction API and its 429 response.</li>
+      <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>. The Kubernetes Authors, kubernetes.io. Rules, subresources, and the built-in roles.</li>
+    </ul>
+    <h3><a href="module-06-promotion/lesson-01-prod-cluster.html">Module 6, Lesson 1: A prod cluster from the same module</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>. The Kubernetes Authors, kubernetes.io. What a namespace scopes, and which objects aren't in one.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/best-practices/tenant-isolation.html">Tenant isolation</a>. Amazon Web Services, EKS Best Practices Guide. Shared control plane, and separate clusters as hard isolation with its costs.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">Update existing cluster to new Kubernetes version</a>. Amazon Web Services, EKS User Guide. One minor version at a time, and the 7-day roll back window.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. Amazon Web Services, EKS User Guide. Nodes started for Pods that need them.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html">Assign an IAM role to a Kubernetes service account</a>. Amazon Web Services, EKS User Guide. Pod Identity associations.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/modules">Modules</a>. HashiCorp, Terraform documentation. Calling one module with different inputs.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend type: s3</a>. HashiCorp, Terraform documentation. State keys and <code>use_lockfile</code>.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/values/variables">Input variables</a>. HashiCorp, Terraform documentation. How <code>terraform.tfvars</code> is loaded.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/values_files/">Values files</a>. Helm Authors, helm.sh. Values kept apart from templates.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/">Organizing cluster access using kubeconfig files</a>. The Kubernetes Authors, kubernetes.io. The <code>KUBECONFIG</code> variable and the <code>--kubeconfig</code> flag.</li>
+      <li><a href="https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html">Setting up an Amazon SNS email subscription</a>. Amazon Web Services, SNS Developer Guide. Confirming a subscription.</li>
+    </ul>
+    <h3><a href="module-06-promotion/lesson-02-promote-by-hand.html">Module 6, Lesson 2: Promote by hand: same digest, same chart</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. Tags, digests, and which one is fixed.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. Amazon Web Services, ECR User Guide. Tag immutability and the error on a repeated push.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-pull-ecr-image.html">Pulling an image to your local environment from an Amazon ECR private repository</a>. Amazon Web Services, ECR User Guide. Pulling by tag or by digest.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. Helm Authors, helm.sh. <code>--install</code> and <code>--wait</code>.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_history/">helm history</a>. Helm Authors, helm.sh. Revisions and their statuses.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html">Deploy Amazon ECS services by replacing tasks</a>. Amazon Web Services, ECS Developer Guide. Container image resolution to digests.</li>
+    </ul>
+    <h3><a href="module-06-promotion/lesson-03-pipeline-promotion-rollback.html">Module 6, Lesson 3: Promote through the pipeline, and roll back a bad release</a></h3>
+    <ul>
+      <li><a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments">Managing environments for deployment</a>. GitHub, GitHub Docs. Creating environments and protection rules.</li>
+      <li><a href="https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments">Deployments and environments</a>. GitHub, GitHub Docs. Required reviewers: limits, who can approve, and plan availability.</li>
+      <li><a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments">Reviewing deployments</a>. GitHub, GitHub Docs. Approving a waiting job.</li>
+      <li><a href="https://docs.github.com/en/actions/reference/security/oidc">OpenID Connect reference</a>. GitHub, GitHub Docs. The subject claim for a job that names an environment.</li>
+      <li><a href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/pass-job-outputs">Passing information between jobs</a>. GitHub, GitHub Docs. Job outputs.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/">Automated sync policy</a>. Argo CD Authors, argo-cd.readthedocs.io.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. Helm Authors, helm.sh. <code>--wait</code>, <code>--timeout</code>, and <code>--rollback-on-failure</code>.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_rollback/">helm rollback</a>. Helm Authors, helm.sh.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_history/">helm history</a>. Helm Authors, helm.sh. Revision statuses.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. Rolling update defaults and the progress deadline.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, readiness, and startup probes</a>. The Kubernetes Authors, kubernetes.io. What a failing readiness probe does, and the default when no probe is set.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">How the Amazon ECS deployment circuit breaker detects failures</a>. Amazon Web Services, ECS Developer Guide. Failure detection and rollback.</li>
+    </ul>
+    <h3><a href="module-06-promotion/lesson-04-acceptance-and-drill.html">Module 6, Lesson 4: Acceptance checklist and interview drill</a></h3>
+    <ul>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands/destroy">terraform destroy command</a>. HashiCorp, Terraform documentation.</li>
+      <li><a href="https://docs.aws.amazon.com/resourcegroupstagging/latest/APIReference/API_GetResources.html">GetResources</a>. Amazon Web Services, Resource Groups Tagging API Reference. What the tag query returns, including previously tagged resources.</li>
+      <li><a href="https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-template-repository">Creating a template repository</a>. GitHub, GitHub Docs.</li>
+      <li><a href="https://statsapi.mlb.com/api/v1/sports">MLB Stats API, sports endpoint</a>. MLB Advanced Media. Lists the leagues it covers. Use is subject to <a href="http://gdx.mlb.com/components/copyright.txt">MLB's posted terms</a>.</li>
+    </ul>
+    <h3><a href="tools/manifest-explorer.html">Tool: Manifest explorer</a></h3>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. Replicas, selectors, and the rule that the selector must match the template labels.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Selectors, <code>port</code>, and <code>targetPort</code>.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/">Debug Services</a>. The Kubernetes Authors, kubernetes.io. Checking whether a Service has EndpointSlices.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">Recommended Labels</a>. The Kubernetes Authors, kubernetes.io. The <code>app.kubernetes.io/name</code> label.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. ImagePullBackOff.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, Readiness, and Startup Probes</a>. The Kubernetes Authors, kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. The Kubernetes Authors, kubernetes.io. Requests, limits, and scheduling.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">Amazon ECS task definition parameters</a> and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect</a>. Amazon Web Services, ECS Developer Guide. The ECS side of each comparison.</li>
+    </ul>
+    <h3><a href="tools/interview-drill.html">Tool: Interview drill</a></h3>
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_services.html">Amazon ECS services</a>. ECS Developer Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html">Understanding the Kubernetes version lifecycle on Amazon EKS</a>. EKS User Guide.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/components/">Kubernetes Components</a>. kubernetes.io.</li>
+      <li><a href="https://kind.sigs.k8s.io/">kind</a>. kind.sigs.k8s.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/architecture/controller/">Controllers</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pods</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, Readiness, and Startup Probes</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/">Pod Lifecycle</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/">Debug Pods</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/">Persistent Volumes</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>. kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">Gateway API with EKS Auto Mode</a>. EKS User Guide.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. kubernetes.io.</li>
+      <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. helm.sh.</li>
+      <li><a href="https://helm.sh/docs/chart_template_guide/values_files/">Values Files</a>. helm.sh.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. helm.sh.</li>
+      <li><a href="https://helm.sh/docs/helm/helm_rollback/">helm rollback</a>. helm.sh.</li>
+      <li><a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Chart Development Tips and Tricks</a>. helm.sh.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/">Declarative Management of Kubernetes Objects Using Kustomize</a>. kubernetes.io.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend Type: s3</a>. Terraform documentation.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/language/modules">Modules</a>. Terraform documentation.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands/plan">terraform plan command</a>. Terraform documentation.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/service-accounts.html">Kubernetes service accounts</a>. EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">Understand how EKS Pod Identity works</a>. EKS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html">Password management with Amazon RDS and AWS Secrets Manager</a>. RDS User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a>. EKS User Guide.</li>
+      <li><a href="https://aws.amazon.com/eks/pricing/">Amazon EKS pricing</a>. aws.amazon.com.</li>
+      <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>. kubernetes.io.</li>
+      <li><a href="https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws">Configuring OpenID Connect in Amazon Web Services</a>. GitHub Docs.</li>
+      <li><a href="https://argo-cd.readthedocs.io/en/stable/">Argo CD overview</a>. argo-cd.readthedocs.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a>. kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">Update existing cluster to new Kubernetes version</a>. EKS User Guide.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/disruptions/">Disruptions</a>. kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. ECR User Guide.</li>
+      <li><a href="https://docs.aws.amazon.com/eks/latest/best-practices/tenant-isolation.html">Tenant isolation</a>. EKS Best Practices Guide.</li>
+      <li><a href="https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments">Deployments and environments</a>. GitHub Docs.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-circuit-breaker.html">How the Amazon ECS deployment circuit breaker detects failures</a>. ECS Developer Guide.</li>
+      <li><a href="https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-template-repository">Creating a template repository</a>. GitHub Docs.</li>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands/destroy">terraform destroy command</a>. Terraform documentation.</li>
+    </ul>
+
+    <p>Kubernetes documentation is licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. This course links to it and paraphrases it. Links checked 2026-12-24.</p>
+
+    <h2>This curriculum</h2>
+    <p>Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a>. Danielle set the goal, chose the project and the tools, and reviews what gets published. Claude Code drafted the lessons, pages, and reference solutions under her direction, and runs every command a lesson shows before it is published. The manifests, chart, Terraform, and pipeline in <code>project/</code> are Danielle's own work from following the course.</p>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="credits.html">Credits and sources</a> ·
+  <a href="style-guide.html">Style guide</a>
+</footer>
+</body>
+</html>
