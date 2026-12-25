@@ -61,7 +61,7 @@ export function renderPage(opts: {
   :root { color-scheme: light dark; --ink: #14263a; --bg: #f4f7f9; --card: #fff; --line: #cbd6de; --accent: #0b6e7a; }
   @media (prefers-color-scheme: dark) { :root { --ink: #e3ecf3; --bg: #0e1a26; --card: #182a3b; --line: #2b4055; --accent: #58c7d3; } }
   body { margin: 0 auto; max-width: 60rem; padding: 1rem; font: 1rem/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
-  h1 { margin: 0.5rem 0 0; } h2 { margin-top: 2rem; }
+  h1 { margin: 0.5rem 0 0; } h2 { margin-top: 2rem; } h3 { margin: 1rem 0.75rem 0.5rem; }
   .wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
   table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
   th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); white-space: nowrap; }

@@ -9,6 +9,8 @@ This repo is two things:
 
 ## The app
 
+<img src="assets/score-tracker.png" width="700" alt="The score tracker page: a table of recent PWHL finals above a table of upcoming games, with the Seattle Torrent highlighted in teal.">
+
 | Part | Runs as | Does |
 |---|---|---|
 | `api` | Deployment, Service, Gateway route | Recent finals, upcoming games, and standings, as JSON and one server-rendered page |
