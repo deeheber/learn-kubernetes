@@ -58,7 +58,7 @@ Every paid lesson opens with what it creates and what it costs, and ends with a 
 
 Everything in Modules 0 to 4 and 6 was run on real clusters, locally and in AWS, before it was written up. These parts were written from official docs and checked for syntax, but not yet run end to end. Their lessons say so where it applies:
 
-- The GitHub Actions workflows, including CI.
+- The `deploy-staging` GitHub Actions workflow. CI runs on every pull request.
 - Argo CD against GitHub or EKS. It was run on the local cluster.
 - The pipeline version of promotion, with a manual approval.
 - An EKS version upgrade.
