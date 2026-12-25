@@ -161,7 +161,7 @@ const leagues: Record&lt;string, (cfg: Config) =&gt; LeagueFetcher&gt; = {
       <header class="code-block__header">
         <span class="code-block__lang">dockerfile · project/services/api/Dockerfile</span>
       </header>
-      <pre><code class="language-docker">FROM node:24-alpine
+      <pre><code class="language-docker">FROM node:26-alpine
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -200,8 +200,8 @@ docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep score-</code>
       <header class="code-block__header">
         <span class="code-block__lang">output</span>
       </header>
-      <pre><code>score-api:0.1.0 265MB
-score-worker:0.1.0 267MB</code></pre>
+      <pre><code>score-api:0.1.0 285MB
+score-worker:0.1.0 287MB</code></pre>
       <p class="code-block__note">From the course's test run on 2026-12-24 with Docker Desktop 29.10. Your sizes may differ a little.</p>
     </figure>
 
@@ -256,7 +256,7 @@ Image: "score-worker:0.1.0" with ID "sha256:a16391..." not yet present on node "
       <pre><code>IMAGE                                           TAG                  IMAGE ID            SIZE
 docker.io/library/score-api                     0.1.0                831d53fe44cfc       65.5MB
 docker.io/library/score-worker                  0.1.0                02ee7c6177212       65.7MB</code></pre>
-      <p class="code-block__note">Real output from the course's cluster. Don't compare the size column with Docker Desktop's. What matters is that both tags are on the node.</p>
+      <p class="code-block__note">Real output from the course's cluster, captured when the images were built on Node 24, so your IDs and sizes will differ. Don't compare the size column with Docker Desktop's. What matters is that both tags are on the node.</p>
     </figure>
 
     <p>Look at the image name the node recorded: <code>docker.io/library/score-api</code>. A name with no registry in front is <a href="https://kubernetes.io/docs/concepts/containers/images/">treated as a Docker Hub image</a>. There's no such image on Docker Hub. Keep that in mind for the next section.</p>

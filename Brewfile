@@ -1,5 +1,5 @@
 # Everything this course installs. Install with:  brew bundle
-# Remove it all later with the list at the end of the README.
+# Remove it all later with the list in USAGE.md.
 
 tap "hashicorp/tap"
 

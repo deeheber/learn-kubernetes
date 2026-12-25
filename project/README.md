@@ -20,7 +20,7 @@ Until you've written a piece, the tested version is in [`../solutions/`](../solu
 
 ## Services
 
-Both services are TypeScript on Node 24, run directly with no build step.
+Both services are TypeScript on Node 26, run directly with no build step.
 
 ```bash
 cd services/api && npm ci && npm test
