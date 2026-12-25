@@ -1,0 +1,16 @@
+# What staging runs. Argo CD reads this file from Git, so a merged pull
+# request that changes it is a deploy.
+#
+# On kind, images are loaded by tag. On EKS this file pins digests instead:
+#   image:
+#     api:
+#       digest: sha256:...
+#     worker:
+#       digest: sha256:...
+image:
+  tag: "0.1.0"
+
+# Plain kind has no load balancer unless cloud-provider-kind is running, so
+# this rehearsal leaves the route out and uses a port-forward.
+gateway:
+  enabled: false

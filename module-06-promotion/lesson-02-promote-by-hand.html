@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Promote by hand: same digest, same chart · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 6 · Capstone: promotion</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 2</span>
+</nav>
+
+<p class="notice"><strong>What's been run:</strong> building and pushing images, deploying by digest with <code>make deploy ENV=staging</code>, and reading the digest back from the cluster were all run on staging on 2026-12-24. The output shown below is from that run. In a second test run the same day, prod was created next to staging and this promotion was done as written. The prod output below is from that run.</p>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 6 · Lesson 2</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--paid">Paid · two AWS environments</span>
+    </div>
+    <h1>Promote by hand: same digest, same chart</h1>
+    <p>A promotion isn't a second deploy. It's moving the exact thing you tested into the next environment, and being able to prove afterwards that you did. You'll do it by hand once, slowly, so the pipeline in the next lesson has nothing left to explain.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ This lesson costs money</span>
+      <p>It needs staging and prod running at the same time: <strong>about $0.60 an hour and $14 a day</strong> while both are up, at us-west-2 list prices on 2026-12-24 with one <code>c6a.large</code> node in each. More nodes cost more.</p>
+      <p>The first deploy to prod also creates a load balancer for prod's Gateway. <code>make down ENV=prod</code> removes prod and everything in it. <code>make down ENV=staging</code> removes staging.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 1 gave you an empty prod cluster next to a working staging one, and four shell functions: <code>kstg</code>, <code>kprod</code>, <code>hstg</code>, <code>hprod</code>. If either environment is down, bring it back with <code>make up ENV=…</code> first. Define the functions again in any new terminal.</p>
+      <p>If the Module 5 workflow has deployed to staging since you last ran <code>make deploy</code>, the files in <code>.generated/</code> are older than what staging runs. Run <code>make deploy ENV=staging</code> once before you start, so the files and the cluster agree. Hold off pushing chart changes to <code>main</code> until this lesson is done, because each push starts another staging deploy.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Define "promote" in one sentence that an interviewer can't poke a hole in.</li>
+      <li>Explain why an immutable tag helps and a digest proves.</li>
+      <li>Read the digests staging is running, and confirm your deploy inputs match them.</li>
+      <li>Deploy to prod with <code>make deploy ENV=prod</code> and verify the result against staging.</li>
+      <li>Write a promotion record someone else could audit.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#means">What "promote" means</a></li>
+        <li><a href="#tags">Why tags are not enough</a></li>
+        <li><a href="#read">Step 1: read what staging is running</a></li>
+        <li><a href="#confirm">Step 2: confirm the digests file and the chart</a></li>
+        <li><a href="#deploy">Step 3: deploy to prod</a></li>
+        <li><a href="#verify">Step 4: verify prod against staging</a></li>
+        <li><a href="#record">Step 5: write it down</a></li>
+        <li><a href="#checklist">Your promotion checklist</a></li>
+        <li><a href="#keep">Tear down now, or keep it running</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="means">What "promote" means</h2>
+    <p>Three things go into a release of the score tracker: the two images, the chart, and the values. Promotion holds the first two still and changes only the third.</p>
+    <ul>
+      <li><strong>Same image digests.</strong> The bytes that passed in staging are the bytes prod runs.</li>
+      <li><strong>Same chart.</strong> The same templates, from the same commit.</li>
+      <li><strong>Different values.</strong> Prod's database, prod's topic, and nothing else.</li>
+    </ul>
+
+    <p class="pull-quote">Build once. Promote what you tested. Change only the values.</p>
+
+    <p>The mistake this rules out is rebuilding for prod. A second build can pull a newer base image or a newer dependency, and now prod is running something no one has tested. If you ran <code>make images</code> again "for prod", you shipped a new build straight to production instead of promoting.</p>
+
+    <h2 id="tags">Why tags are not enough</h2>
+    <p>A tag is a name that points at an image. By default a registry lets you move that name to a different image. A digest can't be moved. The Kubernetes docs put it this way: <a href="https://kubernetes.io/docs/concepts/containers/images/">digests are hashes of the image's content, and are immutable</a>, while tags can be moved.</p>
+    <p>Your ECR repositories close most of that gap. The bootstrap Terraform sets <code>image_tag_mutability = "IMMUTABLE"</code>, so a tag can't be pushed twice. This is what happened on staging when the same tag was pushed a second time.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · make images TAG=0.1.0, run a second time</span>
+      </header>
+      <pre><code>#17 ERROR: failed to push 111122223333.dkr.ecr.us-west-2.amazonaws.com/score-worker:0.1.0: unknown: The image tag '0.1.0' already exists in the 'score-worker' repository and cannot be overwritten because the tag is immutable.
+make: *** [images] Error 1</code></pre>
+      <p class="code-block__note">Real output from the staging run, trimmed to two lines. The account ID is replaced.</p>
+    </figure>
+
+    <p>That's ECR doing what <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">its tag immutability setting</a> promises. There are still three reasons not to promote by tag and stop there.</p>
+    <ol>
+      <li><strong>Immutability is a setting.</strong> Someone can turn it off, and another registry may never have had it on. A digest doesn't depend on anyone's settings.</li>
+      <li><strong>A tag says what you called it. A digest says what it is.</strong> In the staging run, <code>score-api:0.1.0</code> and <code>score-api:0.1.1</code> were the same digest, while the worker's digest changed between those two tags. Those two api tags name one image, and only the digest shows that.</li>
+      <li><strong>You can check a digest from both ends.</strong> The registry reports it, your build reports it, and the cluster reports it. If all three agree, you know what's running.</li>
+    </ol>
+    <p>Your chart already prefers digests. The <code>st.image</code> helper in <code>_helpers.tpl</code> renders <code>repository@digest</code> when a digest is set and falls back to <code>repository:tag</code> when it isn't. ECR accepts either form: <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-pull-ecr-image.html">a pull by tag or a pull by digest</a>.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>ECS does part of this for you. By default it <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html">resolves the image tags in a task definition to digests</a> when a deployment starts, and uses those digests for every task in that service. That gives you consistency inside one service.</p>
+      <p>It doesn't carry across environments. A staging service and a prod service each resolve the tag on their own. To promote in ECS you'd do what you're about to do here: put the digest in the task definition yourself.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="read">Step 1: read what staging is running</h2>
+    <p>Start from the cluster, because the cluster is the thing you tested. First confirm staging is healthy and see which revision is live.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">hstg history scores -n scores</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · staging</span>
+      </header>
+      <pre><code>REVISION	UPDATED                 	STATUS    	CHART              	APP VERSION	DESCRIPTION
+1       	Thu Dec 24 12:34:09 2026	superseded	score-tracker-0.1.0	0.1.0      	Install complete
+2       	Thu Dec 24 12:38:40 2026	deployed  	score-tracker-0.1.0	0.1.0      	Upgrade complete</code></pre>
+      <p class="code-block__note">Real output from the staging run.</p>
+    </figure>
+
+    <p>The row with status <code>deployed</code> is what's live. <a href="https://helm.sh/docs/helm/helm_history/"><code>helm history</code></a> also shows the chart version. Note the revision number. It goes in your record.</p>
+    <p>Now the api's image. The Deployment's Pod template holds it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kstg -n scores get deploy scores-api -o jsonpath='{..image}'; echo</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · staging</span>
+      </header>
+      <pre><code>111122223333.dkr.ecr.us-west-2.amazonaws.com/score-api@sha256:df5ee5a11b951f9eb7aef3df6ae3b15e530a9834c1f1d26a9870f79f0a476c96</code></pre>
+      <p class="code-block__note">Real output from the staging run. The account ID is replaced.</p>
+    </figure>
+
+    <p>There's no tag in that line at all. The part after <code>@</code> is the digest, and it's the only identity that matters from here on.</p>
+    <p>The worker doesn't have a Deployment. It runs from two CronJobs, so that's where its image is recorded.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kstg -n scores get cronjob \
+  -o custom-columns='NAME:.metadata.name,IMAGE:.spec.jobTemplate.spec.template.spec.containers[0].image'</code></pre>
+      <p class="code-block__note">The staging run didn't capture this command's output, so none is shown. Expect two rows, <code>scores-scores</code> and <code>scores-standings</code>, with the same <code>score-worker@sha256:…</code> image on both.</p>
+    </figure>
+
+    <p>Copy both digests somewhere. A scratch file is fine.</p>
+
+    <h2 id="confirm">Step 2: confirm the digests file and the chart</h2>
+    <p>Here's the part of the Makefile that's easy to get wrong. <code>make deploy</code> doesn't ask staging what it's running. It reads two files that <code>make images</code> wrote the last time it ran.</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile, inside the deploy target</span>
+      </header>
+      <pre><code>digest() { python3 -c "import json;print(json.load(open('$(OUT)/image-$$1.json'))['containerimage.digest'])"; }; \</code></pre>
+    </figure>
+
+    <p>Those files are <code>.generated/image-api.json</code> and <code>.generated/image-worker.json</code>. They aren't per environment. If you built again after your last staging deploy, they now describe an image staging has never run, and <code>make deploy ENV=prod</code> would send that one to prod.</p>
+    <p>So print what the files hold and compare it with what you copied in step 1.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">If you get stuck</span>
+      <p>If your <code>deploy</code> target behaves differently from what this page describes, compare it with the tested one in <code>solutions/module-04-eks/Makefile</code>. Read the difference. Don't copy the file over yours.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">for svc in api worker; do
+  python3 -c "import json;print('score-$svc', json.load(open('.generated/image-$svc.json'))['containerimage.digest'])"
+done</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · the same two lines, as make images printed them on staging</span>
+      </header>
+      <pre><code>score-api sha256:df5ee5a11b951f9eb7aef3df6ae3b15e530a9834c1f1d26a9870f79f0a476c96
+score-worker sha256:d85939b10b44ac177a7cc27a4b382c3a3f122cce568fc31c5c1d1ac4b4946219</code></pre>
+      <p class="code-block__note">Real output from the staging run of <code>make images TAG=0.1.1</code>, which prints with the same code.</p>
+    </figure>
+
+    <p>The api line matches the Deployment output from step 1, character for character. Check yours the same way, for both services. Compare the whole string. The first eight characters matching isn't a check.</p>
+
+    <aside class="callout callout--danger">
+      <span class="callout__label">If they don't match</span>
+      <p>Stop. Don't deploy to prod. You have two honest ways forward:</p>
+      <ul>
+        <li><strong>The files are newer than staging.</strong> Run <code>make deploy ENV=staging</code> so staging runs the new build, test it there, and start this lesson again from step 1.</li>
+        <li><strong>The files are missing or stale,</strong> for example on a fresh clone. Don't rebuild. Write the digest you read from staging into the file, as <code>{"containerimage.digest": "sha256:…"}</code>. That's the only key the Makefile reads.</li>
+      </ul>
+      <p>That second case is the weak spot of promoting by hand. The record of what was built lives on one laptop. The pipeline in the next lesson fixes it.</p>
+    </aside>
+
+    <h3>The chart</h3>
+    <p>The chart is deployed from your working tree, so "the same chart" means the same commit, with nothing uncommitted on top.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">git status --short chart/ Makefile
+git rev-parse --short HEAD</code></pre>
+    </figure>
+
+    <p>The first command should print nothing. If it lists a file, you've edited the chart since the staging deploy. Commit it, deploy to staging, and test before going on. The second prints the commit to write in your record.</p>
+    <p>The chart version in <code>helm history</code> only changes when you bump <code>version</code> in <code>Chart.yaml</code>. The commit is the more exact record, so keep both.</p>
+
+    <h2 id="deploy">Step 3: deploy to prod</h2>
+    <p>Check where you're pointed and that the feed key is in your shell. The second line prints a word, never the key.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kprod config current-context
+test -n "$FEED_KEY" &amp;&amp; echo "feed key is set"</code></pre>
+    </figure>
+
+    <p>Then the deploy. It's the command you've run on staging since Module 4, with one word changed.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/ · changes prod</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make deploy ENV=prod</code></pre>
+      <p class="code-block__note">In the course's test run the prod install finished in 34 seconds and ended with <code>STATUS: deployed</code>. A first install can take about 2 minutes when a node has to start.</p>
+    </figure>
+
+    <p>With <code>ENV=prod</code> the target reads prod's Terraform outputs, writes <code>.generated/values-prod.yaml</code>, creates the namespace and the feed Secret, and runs <a href="https://helm.sh/docs/helm/helm_upgrade/"><code>helm upgrade --install</code></a> with <code>--wait</code>. Because nothing is installed in prod yet, this is an install. Expect it to end with <code>STATUS: deployed</code> and <code>REVISION: 1</code>.</p>
+    <p>Now look at the proof that only values differ. The Makefile wrote one values file per environment. Compare them.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">diff .generated/values-staging.yaml .generated/values-prod.yaml</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>11,12c11,12
+&lt;     host: scores-staging.abcdefghijkl.us-west-2.rds.amazonaws.com
+&lt;     secretArn: arn:aws:secretsmanager:us-west-2:111122223333:secret:rds!db-EXAMPLE
+---
+&gt;     host: scores-prod.abcdefghijkl.us-west-2.rds.amazonaws.com
+&gt;     secretArn: arn:aws:secretsmanager:us-west-2:111122223333:secret:rds!db-EXAMPLE
+15c15
+&lt;   snsTopicArn: arn:aws:sns:us-west-2:111122223333:scores-staging-finals
+---
+&gt;   snsTopicArn: arn:aws:sns:us-west-2:111122223333:scores-prod-finals</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24, with the account ID and resource names replaced. The two secret names differ in the real output.</p>
+    </figure>
+
+    <p>Expect exactly three lines to differ: <code>host</code>, <code>secretArn</code>, and <code>snsTopicArn</code>. The four image lines, two repositories and two digests, should not appear in the diff at all. If a digest line shows up, your staging values file is from an older deploy than the one you think you're promoting. Go back to step 1.</p>
+    <p>Don't paste that diff anywhere public. It contains your account ID inside the ARNs.</p>
+
+    <h2 id="verify">Step 4: verify prod against staging</h2>
+    <p>A deploy that finished isn't a promotion you've checked. Ask prod the same questions you asked staging.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kprod -n scores get deploy scores-api -o jsonpath='{..image}'; echo
+kprod -n scores get cronjob \
+  -o custom-columns='NAME:.metadata.name,IMAGE:.spec.jobTemplate.spec.template.spec.containers[0].image'
+kprod -n scores get pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>111122223333.dkr.ecr.us-west-2.amazonaws.com/score-api@sha256:df5ee5a11b951f9eb7aef3df6ae3b15e530a9834c1f1d26a9870f79f0a476c96</code></pre>
+      <p class="code-block__note">First line only, from the course's test run on 2026-12-24, with the account ID and resource names replaced. Staging printed the same digest, character for character.</p>
+    </figure>
+
+    <p>Both digests should equal the ones from step 1. Two <code>scores-api</code> Pods should be <code>Running</code> and <code>1/1</code>. There's no Postgres Pod, because on EKS the database is RDS.</p>
+    <p>Next, a real request through prod's own load balancer. The Gateway takes a minute or two to get an address.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kprod -n scores wait --for=condition=Programmed gateway/scores-gateway --timeout=5m
+ADDR=$(kprod -n scores get gateway scores-gateway -o jsonpath='{.status.addresses[0].value}')
+curl -s -o /dev/null -w '%{http_code}\n' "http://$ADDR/"</code></pre>
+      <p class="code-block__note">In the course's test run on prod, both Jobs reported "condition met", the worker logged <code>stored 55 games for pwhl (backfill)</code>, and the page returned 200 through prod's own load balancer.</p>
+    </figure>
+
+    <p>A 200 means the path works end to end: load balancer, Gateway, Service, Pod, and RDS behind it. The page will be empty until the worker has run. Don't wait for the schedule. Start one run of each job from its CronJob.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kprod -n scores create job first-standings --from=cronjob/scores-standings
+kprod -n scores wait --for=condition=complete job/first-standings --timeout=3m
+kprod -n scores logs job/first-standings
+kprod -n scores create job first-scores --from=cronjob/scores-scores
+kprod -n scores wait --for=condition=complete job/first-scores --timeout=3m
+kprod -n scores logs job/first-scores</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · the same steps on staging, for reference</span>
+      </header>
+      <pre><code>job.batch/first-standings created
+job.batch/first-standings condition met
+standings: stored 12 teams for pwhl
+job.batch/first-scores created
+job.batch/first-scores condition met
+$ kubectl -n scores logs job/first-scores
+scores: stored 55 games for pwhl (backfill)</code></pre>
+      <p class="code-block__note">Real output from the staging run. Your counts depend on the day you run it.</p>
+    </figure>
+
+    <p>These Jobs prove the worker's half of the promotion: the worker image starts, reads the database password with its own IAM role, and writes to prod's database. That's the role the module created as <code>scores-prod-worker</code>.</p>
+    <p>You might get an email. The worker only sends alerts for recent finals, and the older games a backfill brings in are marked as handled without sending. If a team you follow has a final from the last 48 hours, the worker's default window, and you confirmed the SNS subscription in lesson 1, the alert arrives. If not, silence is the correct result.</p>
+
+    <h2 id="record">Step 5: write it down</h2>
+    <p>Six months from now someone asks, "what exactly went to prod on that day?" Without a record, the honest answer is a guess. Write the record while the terminal is still open.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">text · append to project/PROMOTIONS.md</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code>## Promotion to prod, YYYY-MM-DD
+
+- Promoted by:
+- Git commit (chart and Makefile):
+- Chart: score-tracker-0.1.0
+- score-api digest:    sha256:
+- score-worker digest: sha256:
+- Staging revision this ran as:
+- Prod revision it became:
+- Checked in prod: digests match staging / page returned 200 / first jobs completed
+- Rollback target if needed: prod revision</code></pre>
+    </figure>
+
+    <p>Fill it in and commit it. A file in the repo is enough at this size. It has no account IDs and no secrets in it, only digests and revision numbers, so it's safe in a public repo.</p>
+    <p>The last line is the rollback target. On a first install there's no earlier revision to roll back to. From the second promotion on, write the number of the revision that was <code>deployed</code> before you started. Lesson 3 uses it.</p>
+
+    <h2 id="checklist">Your promotion checklist</h2>
+    <p>This is the same procedure as a list you can tick. It's saved in this browser, so you can close the tab mid-promotion and come back. Use it for this promotion, then clear it and use it for the next one.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="promo-title">
+      <p class="tool-frame__title">
+        <span id="promo-title">Promotion checklist</span>
+        <span class="tag" id="promo-count">0 of 10</span>
+      </p>
+      <div class="progress-bar" role="progressbar" aria-label="Checklist progress" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0" id="promo-bar"><div class="progress-bar__fill"></div></div>
+
+      <h3>Before</h3>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="p-healthy" data-promo="healthy"><label for="p-healthy">Staging's live revision is <code>deployed</code>, and I've used it: the page loads and a job has completed.</label></li>
+        <li><input type="checkbox" id="p-read" data-promo="read"><label for="p-read">I read both digests from the staging cluster, api and worker.</label></li>
+        <li><input type="checkbox" id="p-files" data-promo="files"><label for="p-files">The two <code>.generated/image-*.json</code> files hold those same digests, compared in full.</label></li>
+        <li><input type="checkbox" id="p-chart" data-promo="chart"><label for="p-chart">The chart has no uncommitted changes, and I noted the commit.</label></li>
+        <li><input type="checkbox" id="p-context" data-promo="context"><label for="p-context"><code>kprod config current-context</code> answered <code>prod</code>.</label></li>
+      </ul>
+
+      <h3>Deploy</h3>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="p-deploy" data-promo="deploy"><label for="p-deploy"><code>make deploy ENV=prod</code> ended with <code>STATUS: deployed</code>.</label></li>
+        <li><input type="checkbox" id="p-diff" data-promo="diff"><label for="p-diff">The two values files differ only in host, secret ARN, and topic ARN.</label></li>
+      </ul>
+
+      <h3>After</h3>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="p-match" data-promo="match"><label for="p-match">Prod's Deployment and both CronJobs show the same digests as staging.</label></li>
+        <li><input type="checkbox" id="p-serve" data-promo="serve"><label for="p-serve">The page returned 200 through prod's Gateway, and a job completed.</label></li>
+        <li><input type="checkbox" id="p-record" data-promo="record"><label for="p-record">The promotion record is written and committed, with a rollback target.</label></li>
+      </ul>
+
+      <div class="btn-row">
+        <button class="btn btn--ghost" type="button" id="promo-clear">Clear for the next promotion</button>
+      </div>
+      <p class="tool-frame__status" id="promo-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+
+    <h2 id="keep">Tear down now, or keep it running</h2>
+    <p>Lesson 3 needs staging for its break-and-fix lab, and prod for the pipeline stage. If you're going straight on, keep both up.</p>
+    <p>If you're stopping for the day, take both down. Your promotion record survives, because it's in Git. So do the images, because the ECR repositories belong to the bootstrap and not to either environment.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/ · stops billing for both</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make down ENV=prod
+make down ENV=staging</code></pre>
+      <p class="code-block__note">On staging this target took 4 minutes 34 seconds. It removes the release and the Gateway before Terraform destroys the network, because the load balancer belongs to the Gateway.</p>
+    </figure>
+
+    <p>When you come back, <code>make up</code> and <code>make deploy</code> for each environment rebuild the same thing from the same digests, as long as you haven't run <code>make images</code> in between.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. What does it mean to promote a release from staging to prod?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>Build the same commit again with a <code>prod</code> tag and deploy that.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Deploy the same image digests and the same chart that ran in staging, changing only the values.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Copy staging's values file to prod so the two environments match.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Artifacts stay fixed, values change." data-wrong="Not quite. A rebuild is a new artifact, and prod's values are the one thing that should differ."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. Your ECR tags are immutable. Why deploy by digest anyway?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Digests pull faster than tags.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Kubernetes can't pull an image by tag from ECR.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Immutability is a registry setting that can change. A digest is the content's hash, so it identifies the image wherever it's read from.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Immutability helps. A digest proves." data-wrong="Not quite. Both forms pull fine. Look at the three reasons under 'Why tags are not enough'."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. You ran <code>make images</code> this morning to try something, and haven't deployed it to staging. What does <code>make deploy ENV=prod</code> do now?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>It deploys this morning's build to prod, because the Makefile reads the digests file and not the staging cluster.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>It deploys whatever staging is running.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>It fails, because the digests don't match staging.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Nothing stops you except the check in step 2. That's why the check exists." data-wrong="Not quite. Read the digest() line in the deploy target again. It opens a file."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"How do you know production is running exactly what you tested?" Answer in under a minute, without notes. A good answer names the digest, where you read it from, and what's allowed to differ. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Promotion means the same image digests and the same chart, with only values changed. A rebuild isn't a promotion.</li>
+      <li>Immutable tags stop overwrites. Digests identify content, and you can read them from the build, the registry, and the cluster.</li>
+      <li><code>make deploy</code> reads <code>.generated/image-*.json</code>. Confirm those files match what staging runs before every prod deploy.</li>
+      <li>After deploying, ask prod the same questions you asked staging, and send a real request through its Gateway.</li>
+      <li>Write the record: commit, digests, revisions, and the revision you'd roll back to.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m6-l2" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (6)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. Tags, digests, and which one is fixed.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. Amazon Web Services, ECR User Guide. Tag immutability and the error on a repeated push.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-pull-ecr-image.html">Pulling an image to your local environment from an Amazon ECR private repository</a>. Amazon Web Services, ECR User Guide. Pulling by tag or by digest.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. Helm Authors, helm.sh. <code>--install</code> and <code>--wait</code>.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_history/">helm history</a>. Helm Authors, helm.sh. Revisions and their statuses.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html">Deploy Amazon ECS services by replacing tasks</a>. Amazon Web Services, ECS Developer Guide. Container image resolution to digests.</li>
+      </ul>
+      <p>Terminal output is from the course's own staging run on 2026-12-24, with the account ID replaced. Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-01-prod-cluster.html">← A prod cluster from the same module</a>
+      <a class="btn" href="lesson-03-pipeline-promotion-rollback.html">Promote through the pipeline, and roll back a bad release →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var KEY = "promo-checklist";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll("[data-promo]"));
+  var countEl = document.getElementById("promo-count");
+  var barEl = document.getElementById("promo-bar");
+  var msgEl = document.getElementById("promo-msg");
+
+  function paint() {
+    var n = boxes.filter(function (b) { return b.checked; }).length;
+    countEl.textContent = n + " of " + boxes.length;
+    barEl.setAttribute("aria-valuenow", n);
+    barEl.querySelector(".progress-bar__fill").style.width = (100 * n / boxes.length) + "%";
+    msgEl.textContent = n === boxes.length ? "✓ Promoted, checked, and recorded." : "";
+  }
+
+  function save() {
+    var ok = window.LK8S.write(KEY, boxes.filter(function (b) { return b.checked; }).map(function (b) { return b.getAttribute("data-promo"); }));
+    paint();
+    if (!ok) msgEl.textContent = "Couldn't save in this browser. The ticks will last until you close the tab.";
+  }
+
+  var saved = window.LK8S.read(KEY, []);
+  boxes.forEach(function (b) {
+    b.checked = saved.indexOf(b.getAttribute("data-promo")) !== -1;
+    b.addEventListener("change", save);
+  });
+
+  document.getElementById("promo-clear").addEventListener("click", function () {
+    boxes.forEach(function (b) { b.checked = false; });
+    save();
+    msgEl.textContent = "Cleared. Ready for the next promotion.";
+    boxes[0].focus();
+  });
+
+  paint();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

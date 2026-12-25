@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learn Kubernetes · Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the modules</a>
+
+<nav class="site-nav" aria-label="Site">
+  <span class="nav-current" aria-current="page">Dashboard</span>
+  <span class="nav-sep" aria-hidden="true">·</span>
+  <a href="tools/manifest-explorer.html">Manifest explorer</a>
+  <a href="tools/interview-drill.html">Interview drill</a>
+  <a href="style-guide.html">Style guide</a>
+  <a href="credits.html">Credits</a>
+</nav>
+
+<main id="main" class="page">
+  <h1>Learn Kubernetes, from a laptop to EKS</h1>
+  <p class="objective">I can take a multi-service app from my laptop to EKS using Helm and Terraform, hand the repo to a team as a starting template, and answer interview questions about every piece of it.</p>
+
+  <p>A self-guided course for people who already run containers on AWS. You build one real app the whole way through: a PWHL score tracker that pulls live results, stores them, and emails you the finals. Modules 0 to 3 run on your laptop for free. Modules 4 to 6 create AWS resources that cost money.</p>
+
+  <div class="grid grid--2">
+    <section class="card" aria-labelledby="mine">
+      <h2 id="mine">Your progress</h2>
+      <p><span class="stat" id="my-count">0</span> <span class="stat__label">of <span id="my-total">34</span> lessons</span></p>
+      <div class="progress-bar" role="progressbar" aria-label="Your progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="my-bar"><div class="progress-bar__fill"></div></div>
+      <p class="stat__label">Saved in this browser only. No account, nothing sent anywhere. Tick lessons below as you finish them.</p>
+    </section>
+
+    <section class="card" aria-labelledby="hers">
+      <h2 id="hers">Danielle's progress</h2>
+      <p><span class="stat" id="her-count">0</span> <span class="stat__label">of 34 lessons · updated <span id="her-updated"></span></span></p>
+      <div class="progress-bar" role="progressbar" aria-label="Danielle's progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="her-bar"><div class="progress-bar__fill"></div></div>
+      <p class="stat__label" id="her-note"></p>
+    </section>
+  </div>
+
+  <h2>Modules</h2>
+  <div id="modules">
+
+    <section class="card module">
+      <div class="module__head"><span class="module__num">00</span><h3>Orientation</h3><span class="tag tag--free">Free</span></div>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="m0-l1" data-lesson="m0-l1" aria-label="Done: Tools, and your uninstall list"><a href="module-00-orientation/lesson-01-tools.html">Tools, and your uninstall list</a></li>
+        <li><input type="checkbox" id="m0-l2" data-lesson="m0-l2" aria-label="Done: The ECS-to-Kubernetes map"><a href="module-00-orientation/lesson-02-ecs-map.html">The ECS-to-Kubernetes map</a></li>
+        <li><input type="checkbox" id="m0-l3" data-lesson="m0-l3" aria-label="Done: A local cluster that answers a request"><a href="module-00-orientation/lesson-03-local-cluster.html">A local cluster that answers a request</a></li>
+      </ul>
+    </section>
+
+    <section class="card module">
+      <div class="module__head"><span class="module__num">01</span><h3>Building blocks</h3><span class="tag tag--free">Free</span></div>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="m1-l1" data-lesson="m1-l1" aria-label="Done: Reconciliation: you declare, the cluster converges"><a href="module-01-building-blocks/lesson-01-reconciliation.html">Reconciliation: you declare, the cluster converges</a></li>
+        <li><input type="checkbox" id="m1-l2" data-lesson="m1-l2" aria-label="Done: Pods, Deployments, and Services"><a href="module-01-building-blocks/lesson-02-pods-deployments-services.html">Pods, Deployments, and Services</a></li>
+        <li><input type="checkbox" id="m1-l3" data-lesson="m1-l3" aria-label="Done: ConfigMaps, Secrets, namespaces, and labels"><a href="module-01-building-blocks/lesson-03-config-and-labels.html">ConfigMaps, Secrets, namespaces, and labels</a></li>
+        <li><input type="checkbox" id="m1-l4" data-lesson="m1-l4" aria-label="Done: Probes, requests, and limits"><a href="module-01-building-blocks/lesson-04-probes-and-resources.html">Probes, requests, and limits</a></li>
+        <li><input type="checkbox" id="m1-l5" data-lesson="m1-l5" aria-label="Done: Break and fix: four ways a Pod fails"><a href="module-01-building-blocks/lesson-05-break-and-fix.html">Break and fix: four ways a Pod fails</a></li>
+      </ul>
+    </section>
+
+    <section class="card module">
+      <div class="module__head"><span class="module__num">02</span><h3>The project on raw manifests</h3><span class="tag tag--free">Free</span></div>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="m2-l1" data-lesson="m2-l1" aria-label="Done: Meet the score tracker and build its images"><a href="module-02-manifests/lesson-01-score-tracker-images.html">Meet the score tracker and build its images</a></li>
+        <li><input type="checkbox" id="m2-l2" data-lesson="m2-l2" aria-label="Done: Postgres with a StatefulSet and a volume"><a href="module-02-manifests/lesson-02-postgres-statefulset.html">Postgres with a StatefulSet and a volume</a></li>
+        <li><input type="checkbox" id="m2-l3" data-lesson="m2-l3" aria-label="Done: The api behind a Gateway route"><a href="module-02-manifests/lesson-03-api-gateway-route.html">The api behind a Gateway route</a></li>
+        <li><input type="checkbox" id="m2-l4" data-lesson="m2-l4" aria-label="Done: CronJobs for scores and standings"><a href="module-02-manifests/lesson-04-cronjobs.html">CronJobs for scores and standings</a></li>
+        <li><input type="checkbox" id="m2-l5" data-lesson="m2-l5" aria-label="Done: Rollouts, rollbacks, and break and fix"><a href="module-02-manifests/lesson-05-rollouts-break-and-fix.html">Rollouts, rollbacks, and break and fix</a></li>
+      </ul>
+    </section>
+
+    <section class="card module">
+      <div class="module__head"><span class="module__num">03</span><h3>Helm</h3><span class="tag tag--free">Free</span></div>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="m3-l1" data-lesson="m3-l1" aria-label="Done: From manifests to a chart"><a href="module-03-helm/lesson-01-manifests-to-chart.html">From manifests to a chart</a></li>
+        <li><input type="checkbox" id="m3-l2" data-lesson="m3-l2" aria-label="Done: Values per environment"><a href="module-03-helm/lesson-02-values-per-environment.html">Values per environment</a></li>
+        <li><input type="checkbox" id="m3-l3" data-lesson="m3-l3" aria-label="Done: Install, upgrade, rollback"><a href="module-03-helm/lesson-03-install-upgrade-rollback.html">Install, upgrade, rollback</a></li>
+        <li><input type="checkbox" id="m3-l4" data-lesson="m3-l4" aria-label="Done: Third-party charts, and two releases side by side"><a href="module-03-helm/lesson-04-third-party-charts.html">Third-party charts, and two releases side by side</a></li>
+        <li><input type="checkbox" id="m3-l5" data-lesson="m3-l5" aria-label="Done: Kustomize in ten minutes, and break and fix"><a href="module-03-helm/lesson-05-kustomize-break-and-fix.html">Kustomize in ten minutes, and break and fix</a></li>
+      </ul>
+    </section>
+
+    <section class="card module">
+      <div class="module__head"><span class="module__num">04</span><h3>EKS with Terraform</h3><span class="tag tag--paid">$ Costs money in AWS</span></div>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="m4-l1" data-lesson="m4-l1" aria-label="Done: Terraform refresher, your state bucket, and a budget alert"><a href="module-04-eks/lesson-01-terraform-state-budget.html">Terraform refresher, your state bucket, and a budget alert</a></li>
+        <li><input type="checkbox" id="m4-l2" data-lesson="m4-l2" aria-label="Done: The staging cluster with EKS Auto Mode"><a href="module-04-eks/lesson-02-staging-cluster.html">The staging cluster with EKS Auto Mode</a></li>
+        <li><input type="checkbox" id="m4-l3" data-lesson="m4-l3" aria-label="Done: Images to ECR, and who can reach the cluster"><a href="module-04-eks/lesson-03-ecr-and-access.html">Images to ECR, and who can reach the cluster</a></li>
+        <li><input type="checkbox" id="m4-l4" data-lesson="m4-l4" aria-label="Done: RDS and Secrets Manager"><a href="module-04-eks/lesson-04-rds-secrets-manager.html">RDS and Secrets Manager</a></li>
+        <li><input type="checkbox" id="m4-l5" data-lesson="m4-l5" aria-label="Done: Pod Identity: AWS access for a Pod"><a href="module-04-eks/lesson-05-pod-identity.html">Pod Identity: AWS access for a Pod</a></li>
+        <li><input type="checkbox" id="m4-l6" data-lesson="m4-l6" aria-label="Done: A Gateway on a load balancer"><a href="module-04-eks/lesson-06-gateway-load-balancer.html">A Gateway on a load balancer</a></li>
+        <li><input type="checkbox" id="m4-l7" data-lesson="m4-l7" aria-label="Done: Deploy the chart, and break and fix"><a href="module-04-eks/lesson-07-deploy-break-and-fix.html">Deploy the chart, and break and fix</a></li>
+      </ul>
+    </section>
+
+    <section class="card module">
+      <div class="module__head"><span class="module__num">05</span><h3>Team-ready</h3><span class="tag tag--paid">$ Costs money in AWS</span></div>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="m5-l1" data-lesson="m5-l1" aria-label="Done: Namespaces and RBAC for a team"><a href="module-05-team-ready/lesson-01-namespaces-rbac.html">Namespaces and RBAC for a team</a></li>
+        <li><input type="checkbox" id="m5-l2" data-lesson="m5-l2" aria-label="Done: GitHub Actions to staging with OIDC"><a href="module-05-team-ready/lesson-02-github-actions-oidc.html">GitHub Actions to staging with OIDC</a></li>
+        <li><input type="checkbox" id="m5-l3" data-lesson="m5-l3" aria-label="Done: Argo CD, and promotion by pull request"><a href="module-05-team-ready/lesson-03-argo-cd.html">Argo CD, and promotion by pull request</a></li>
+        <li><input type="checkbox" id="m5-l4" data-lesson="m5-l4" aria-label="Done: Metrics, logs, and autoscaling"><a href="module-05-team-ready/lesson-04-metrics-logs-autoscaling.html">Metrics, logs, and autoscaling</a></li>
+        <li><input type="checkbox" id="m5-l5" data-lesson="m5-l5" aria-label="Done: Upgrades, and break and fix"><a href="module-05-team-ready/lesson-05-upgrades-break-and-fix.html">Upgrades, and break and fix</a></li>
+      </ul>
+    </section>
+
+    <section class="card module">
+      <div class="module__head"><span class="module__num">06</span><h3>Capstone: promotion</h3><span class="tag tag--paid">$ Costs money in AWS</span></div>
+      <ul class="lesson-list">
+        <li><input type="checkbox" id="m6-l1" data-lesson="m6-l1" aria-label="Done: A prod cluster from the same module"><a href="module-06-promotion/lesson-01-prod-cluster.html">A prod cluster from the same module</a></li>
+        <li><input type="checkbox" id="m6-l2" data-lesson="m6-l2" aria-label="Done: Promote by hand: same digest, same chart"><a href="module-06-promotion/lesson-02-promote-by-hand.html">Promote by hand: same digest, same chart</a></li>
+        <li><input type="checkbox" id="m6-l3" data-lesson="m6-l3" aria-label="Done: Promote through the pipeline, and roll back a bad release"><a href="module-06-promotion/lesson-03-pipeline-promotion-rollback.html">Promote through the pipeline, and roll back a bad release</a></li>
+        <li><input type="checkbox" id="m6-l4" data-lesson="m6-l4" aria-label="Done: Acceptance checklist and interview drill"><a href="module-06-promotion/lesson-04-acceptance-and-drill.html">Acceptance checklist and interview drill</a></li>
+      </ul>
+    </section>
+  </div>
+
+  <h2>Budget and timeline</h2>
+  <div class="grid grid--2">
+    <section class="card" aria-labelledby="cost">
+      <h3 id="cost">What it costs</h3>
+      <ul>
+        <li><strong>Modules 0 to 3: free.</strong> Everything runs on your laptop. They stand alone as a complete course.</li>
+        <li><strong>Modules 4 to 6: about $0.30 an hour</strong> for one environment in us-west-2 while it's up. That's about $7 a day.</li>
+        <li><strong>Tear down after every sitting:</strong> under $10 for all three modules. A rebuild took 15 minutes in the test run, and a teardown under 5.</li>
+        <li><strong>Tear down on weekends and gaps:</strong> about $200.</li>
+        <li><strong>Leave it running throughout:</strong> about $320.</li>
+      </ul>
+      <p class="stat__label">Estimates from AWS list prices on 2026-12-24 and one measured run, for the course's pace of three lessons a week. The figure assumes one small node, which is what the test run used; more Pods means more nodes and a higher bill. Every paid lesson opens with what it creates and what it costs, and closes with a teardown step.</p>
+    </section>
+
+    <section class="card" aria-labelledby="when">
+      <h3 id="when">Timeline</h3>
+      <p>Lessons take 30 to 45 minutes. The pace is three a week on weekdays, weekends off.</p>
+      <ol class="timeline">
+        <li><time>Late January</time><span>Modules 0 and 1</span></li>
+        <li><time>Mid-February</time><span>Modules 2 and 3</span></li>
+        <li><time>Early March</time><span>Module 4</span></li>
+        <li><time>Mid-March</time><span>Module 5</span></li>
+        <li><time>Late March</time><span>Module 6</span></li>
+      </ol>
+      <p class="stat__label">Dates are Danielle's plan for 2027, and they're estimates. Each lesson opens with a short recap, so gaps are fine.</p>
+    </section>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="credits.html">Credits and sources</a> ·
+  <a href="style-guide.html">Style guide</a>
+</footer>
+
+<script src="assets/course.js"></script>
+<script src="progress/progress.js"></script>
+<script>
+(function () {
+  var boxes = Array.prototype.slice.call(document.querySelectorAll("[data-lesson]"));
+  var total = boxes.length;
+  document.getElementById("my-total").textContent = total;
+
+  function setBar(id, count) {
+    var pct = Math.round((count / total) * 100);
+    var bar = document.getElementById(id);
+    bar.setAttribute("aria-valuenow", pct);
+    bar.firstElementChild.style.width = pct + "%";
+  }
+
+  function renderMine() {
+    var done = LK8S.read("done", []);
+    boxes.forEach(function (b) { b.checked = done.indexOf(b.getAttribute("data-lesson")) !== -1; });
+    var count = boxes.filter(function (b) { return b.checked; }).length;
+    document.getElementById("my-count").textContent = count;
+    setBar("my-bar", count);
+  }
+
+  boxes.forEach(function (b) {
+    b.addEventListener("change", function () {
+      LK8S.write("done", boxes.filter(function (x) { return x.checked; }).map(function (x) { return x.getAttribute("data-lesson"); }));
+      renderMine();
+    });
+  });
+  renderMine();
+
+  var p = window.LK8S_PROGRESS;
+  if (p) {
+    document.getElementById("her-count").textContent = p.completed.length;
+    document.getElementById("her-updated").textContent = p.updated;
+    document.getElementById("her-note").textContent = p.note;
+    setBar("her-bar", p.completed.length);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Namespaces and RBAC for a team · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 5 · Team-ready</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 1</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 5 · Lesson 1</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Namespaces and RBAC for a team</h1>
+    <p>One admin was fine while the cluster was yours. A team needs separate spaces, and a clear answer to who can do what in each. Kubernetes has that built in.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>In Module 4 you put the score tracker on EKS, deployed by you, as the cluster's only admin. This module gets the repo ready for other people. It starts with the question every team asks first: who is allowed to do what?</p>
+      <p>This lesson runs on your kind cluster and costs nothing. Staging can stay down. If the kind cluster is gone, the one-command rebuild is in Module 0, Lesson 3.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Give a team its own namespace, with a ceiling on what it can use.</li>
+      <li>Write a Role and a RoleBinding, and say when you need the Cluster versions.</li>
+      <li>Check any permission with <code>kubectl auth can-i</code>, as yourself or as someone else.</li>
+      <li>Read a <code>Forbidden</code> error and name the missing verb, resource, and namespace.</li>
+      <li>Explain how an AWS IAM role becomes a Kubernetes permission on EKS.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#two-questions">Two questions on every request</a></li>
+        <li><a href="#namespace">A namespace per team</a></li>
+        <li><a href="#rbac">Four objects, two questions</a></li>
+        <li><a href="#write">Write a Role and bind it</a></li>
+        <li><a href="#forbidden">Read the Forbidden message</a></li>
+        <li><a href="#people">People, groups, and the built-in roles</a></li>
+        <li><a href="#try">Try it: who can do what</a></li>
+        <li><a href="#eks">On EKS: from IAM role to Kubernetes permission</a></li>
+        <li><a href="#quota">A ceiling for the namespace</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="two-questions">Two questions on every request</h2>
+    <p>Every call to the Kubernetes API, from <code>kubectl</code>, a pipeline, or a Pod, passes two gates. First <a href="https://kubernetes.io/docs/reference/access-authn-authz/authentication/">authentication</a>: who is this? Then <a href="https://kubernetes.io/docs/reference/access-authn-authz/authorization/">authorization</a>: may they do this?</p>
+    <p>The second gate is what you configure. Kubernetes answers it with role-based access control, RBAC for short. RBAC rules are ordinary objects you write in YAML and apply, like everything else in this course.</p>
+
+    <p class="pull-quote">RBAC only ever allows. Anything you didn't grant is denied.</p>
+
+    <p>The docs say permissions are <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">purely additive, with no deny rules</a>. So a permission problem is always a missing grant, and you fix it by adding the smallest one that works.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>ECS has no second gate of its own. Who can update a service or run a task is decided by <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security_iam_service-with-iam.html">IAM policies on the ECS API</a>, and there's nothing inside the cluster to configure.</p>
+      <p>Kubernetes has its own API, so it has its own permission system. On EKS you end up with both: IAM decides who reaches the cluster, RBAC decides what they can do in it. The last part of this lesson joins the two.</p>
+    </aside>
+
+    <h2 id="namespace">A namespace per team</h2>
+    <p>You've used namespaces since Module 1 to keep names from colliding. For a team, a <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">namespace</a> does a second job. It's the unit you hand out. Permissions, quotas, and default limits all attach to a namespace.</p>
+    <p>The usual split is one namespace per team or per app per environment: <code>scores</code>, <code>team-a</code>, <code>payments-staging</code>. Pick whichever matches how people own things, because that's what the permissions will follow.</p>
+    <p>Not everything lives in a namespace. Nodes, StorageClasses, and namespaces themselves are cluster-wide. This prints the full list on your cluster.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl config current-context
+kubectl api-resources --namespaced=false</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, trimmed to the names you've met</span>
+      </header>
+      <pre><code>kind-scores
+NAME                                SHORTNAMES   APIVERSION                        NAMESPACED   KIND
+namespaces                          ns           v1                                false        Namespace
+nodes                               no           v1                                false        Node
+persistentvolumes                   pv           v1                                false        PersistentVolume
+customresourcedefinitions           crd,crds     apiextensions.k8s.io/v1           false        CustomResourceDefinition
+gatewayclasses                      gc           gateway.networking.k8s.io/v1      false        GatewayClass
+clusterrolebindings                              rbac.authorization.k8s.io/v1      false        ClusterRoleBinding
+clusterroles                                     rbac.authorization.k8s.io/v1      false        ClusterRole
+storageclasses                      sc           storage.k8s.io/v1                 false        StorageClass</code></pre>
+      <p class="code-block__note">If the first line isn't <code>kind-scores</code>, run <code>kubectl config use-context kind-scores</code>. The Module 4 Makefile keeps the EKS kubeconfig in its own file, so your default context should still be kind. If this terminal still has <code>KUBECONFIG</code> exported from Module 4, run <code>unset KUBECONFIG</code> or open a new one.</p>
+    </figure>
+
+    <p>That split explains the next section. Some permissions belong to one namespace. Some can't, because the thing they cover has no namespace.</p>
+
+    <h2 id="rbac">Four objects, two questions</h2>
+    <p>RBAC has four kinds of object. They answer two questions, each at two scopes.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Question</th><th>In one namespace</th><th>Across the cluster</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Question">What can be done?</td><td data-label="In one namespace"><strong>Role</strong></td><td data-label="Across the cluster"><strong>ClusterRole</strong></td></tr>
+          <tr><td data-label="Question">Who gets to do it?</td><td data-label="In one namespace"><strong>RoleBinding</strong></td><td data-label="Across the cluster"><strong>ClusterRoleBinding</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>A Role is a list of rules. Each rule names <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">API groups, resources, and verbs</a>: "in the core group, on pods, allow get, list, and watch". A Role grants nothing until a binding points someone at it.</p>
+    <p>A binding has subjects and one role reference. Subjects are users, groups, or ServiceAccounts.</p>
+    <p>One combination is worth learning by heart. A RoleBinding can refer to a ClusterRole, and when it does, it <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">grants those rules only inside the RoleBinding's namespace</a>. That lets you define "what an editor can do" once and hand it out one namespace at a time. You'll do that in a few minutes.</p>
+
+    <h2 id="write">Write a Role and bind it</h2>
+    <p>The scenario: team A wants a small read-only tool, say a status page, that lists the Pods in their namespace. It should see Pods and nothing else.</p>
+    <p>A program inside the cluster gets its identity from a <a href="https://kubernetes.io/docs/concepts/security/service-accounts/">ServiceAccount</a>. You met them in Module 4, where Pod Identity mapped one to an IAM role. Here the same object is the subject of an RBAC binding.</p>
+    <p>Create <code>project/cluster-setup/rbac/team-a.yaml</code>. Start with the namespace and the identity.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/cluster-setup/rbac/team-a.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: viewer
+  namespace: team-a</code></pre>
+    </figure>
+
+    <p>Next, in the same file, the Role. Read the rule as a sentence: in the core API group (the empty string), on <code>pods</code>, allow reading.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · team-a.yaml, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pod-reader
+  namespace: team-a
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]</code></pre>
+    </figure>
+
+    <p>Last, the binding that connects the two. <code>subjects</code> is who. <code>roleRef</code> is what.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · team-a.yaml, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: viewer-reads-pods
+  namespace: team-a
+subjects:
+  - kind: ServiceAccount
+    name: viewer
+    namespace: team-a
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pod-reader</code></pre>
+    </figure>
+
+    <p>If you get stuck, the reference copy is <code>solutions/module-05-team-ready/rbac/team-a.yaml</code>. Apply yours.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the repo root</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f project/cluster-setup/rbac/team-a.yaml</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>namespace/team-a created
+serviceaccount/viewer created
+role.rbac.authorization.k8s.io/pod-reader created
+rolebinding.rbac.authorization.k8s.io/viewer-reads-pods created</code></pre>
+    </figure>
+
+    <h3>Ask the cluster what it allows</h3>
+    <p>You don't need to deploy the tool to test its permissions. <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/"><code>kubectl auth can-i</code></a> asks the API server a yes-or-no question, and <code>--as</code> asks it on behalf of someone else.</p>
+    <p>A ServiceAccount's username has a fixed shape: <a href="https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/"><code>system:serviceaccount:NAMESPACE:NAME</code></a>. Put it in a variable so the commands stay readable.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">VIEWER=system:serviceaccount:team-a:viewer
+
+kubectl auth can-i list pods -n team-a --as=$VIEWER
+kubectl auth can-i delete pods -n team-a --as=$VIEWER
+kubectl auth can-i list secrets -n team-a --as=$VIEWER
+kubectl auth can-i list pods -n scores --as=$VIEWER</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>yes
+no
+no
+no</code></pre>
+    </figure>
+
+    <p>Each answer has a different cause:</p>
+    <ol>
+      <li><strong>yes.</strong> The Role allows <code>list</code> on <code>pods</code>, and the binding is in <code>team-a</code>.</li>
+      <li><strong>no.</strong> Right resource, wrong verb. Reading doesn't include deleting.</li>
+      <li><strong>no.</strong> Right verb, wrong resource. Nothing mentions <code>secrets</code>.</li>
+      <li><strong>no.</strong> Right verb and resource, wrong namespace. A Role stops at its namespace's edge.</li>
+    </ol>
+    <p>To see everything a subject can do in a namespace, add <code>--list</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl auth can-i --list -n team-a --as=$VIEWER</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, trimmed</span>
+      </header>
+      <pre><code>Resources                                       Non-Resource URLs   Resource Names   Verbs
+selfsubjectreviews.authentication.k8s.io        []                  []               [create]
+selfsubjectaccessreviews.authorization.k8s.io   []                  []               [create]
+selfsubjectrulesreviews.authorization.k8s.io    []                  []               [create]
+pods                                            []                  []               [get list watch]
+... (about twenty more lines for discovery and health URLs such as /api and /healthz, trimmed)</code></pre>
+      <p class="code-block__note">The <code>pods</code> line is yours. The rest is what every authenticated identity gets: asking about its own permissions, and reading the API's own description.</p>
+    </figure>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Why you're allowed to do that</span>
+      <p><code>--as</code> is <a href="https://kubernetes.io/docs/reference/access-authn-authz/user-impersonation/">impersonation</a>, and impersonating is itself a permission. You have it because you created the kind cluster, which makes you a cluster admin. A teammate with less access can still run <code>kubectl auth can-i</code> about themselves.</p>
+    </aside>
+
+    <h2 id="forbidden">Read the Forbidden message</h2>
+    <p>Now make the real call the tool isn't allowed to make. This is the error you'll see most often on a shared cluster, so it's worth reading slowly once.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a get secrets --as=$VIEWER</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:team-a:viewer" cannot list resource "secrets" in API group "" in the namespace "team-a"</code></pre>
+    </figure>
+
+    <p>The message is a filled-in form. It has every field a Role rule needs.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Part of the message</th><th>What it tells you</th><th>Where it goes in a Role</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Part"><code>Error from server (Forbidden)</code></td><td data-label="Tells you">You were recognised, then refused. This is authorization, the second gate.</td><td data-label="Goes in">Nowhere. It tells you the fix is RBAC.</td></tr>
+          <tr><td data-label="Part"><code>User "system:serviceaccount:team-a:viewer"</code></td><td data-label="Tells you">Who asked: the ServiceAccount <code>viewer</code> in <code>team-a</code>.</td><td data-label="Goes in">The binding's <code>subjects</code></td></tr>
+          <tr><td data-label="Part"><code>cannot list</code></td><td data-label="Tells you">The verb.</td><td data-label="Goes in"><code>verbs</code></td></tr>
+          <tr><td data-label="Part"><code>resource "secrets"</code></td><td data-label="Tells you">The resource.</td><td data-label="Goes in"><code>resources</code></td></tr>
+          <tr><td data-label="Part"><code>in API group ""</code></td><td data-label="Tells you">The core group, written as an empty string.</td><td data-label="Goes in"><code>apiGroups</code></td></tr>
+          <tr><td data-label="Part"><code>in the namespace "team-a"</code></td><td data-label="Tells you">Where the grant has to live.</td><td data-label="Goes in">The Role's and binding's <code>namespace</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Here the refusal is correct. A status page has no business reading Secrets, so you leave it alone. The last lesson of this module gives you a refusal that's a real bug, and you'll fix it with this table.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Forbidden is not Unauthorized</span>
+      <p>If the API server can't tell who you are, you get <code>Unauthorized</code> and no username in the message. That's the first gate, and RBAC changes won't help. On EKS it usually means expired AWS credentials or the wrong profile.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="people">People, groups, and the built-in roles</h2>
+    <p>ServiceAccounts are objects. People aren't. Kubernetes has <a href="https://kubernetes.io/docs/reference/access-authn-authz/authentication/">no object that represents a human user</a>, and you can't create one with <code>kubectl</code>. A person is whatever name and groups the cluster's authenticator reports for them: a client certificate on kind, an IAM identity on EKS.</p>
+    <p>See what the cluster calls you.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl auth whoami</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, with the certificate fingerprint shortened</span>
+      </header>
+      <pre><code>ATTRIBUTE                                           VALUE
+Username                                            kubernetes-admin
+Groups                                              [kubeadm:cluster-admins system:authenticated]
+Extra: authentication.kubernetes.io/credential-id   [X509SHA256=c6b318f3...]</code></pre>
+    </figure>
+
+    <p>Your power comes from the group <code>kubeadm:cluster-admins</code>, which kind binds to the built-in <code>cluster-admin</code> ClusterRole. Binding to groups is the habit to copy. People come and go. A group binding doesn't change when they do.</p>
+
+    <h3>Four roles you don't have to write</h3>
+    <p>Every cluster ships with four <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">user-facing ClusterRoles</a>.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>ClusterRole</th><th>What it allows</th><th>Good for</th></tr></thead>
+        <tbody>
+          <tr><td data-label="ClusterRole"><code>view</code></td><td data-label="Allows">Read most objects. Not Secrets, and not Roles or RoleBindings.</td><td data-label="Good for">Dashboards, on-call readers</td></tr>
+          <tr><td data-label="ClusterRole"><code>edit</code></td><td data-label="Allows">Read and write most objects, Secrets included. Can't change Roles or RoleBindings.</td><td data-label="Good for">Developers, deploy pipelines</td></tr>
+          <tr><td data-label="ClusterRole"><code>admin</code></td><td data-label="Allows">Everything in <code>edit</code>, plus Roles and RoleBindings in the namespace.</td><td data-label="Good for">A team lead who manages access</td></tr>
+          <tr><td data-label="ClusterRole"><code>cluster-admin</code></td><td data-label="Allows">Everything, everywhere.</td><td data-label="Good for">The platform owner, and as few others as possible</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Give team A's developers <code>edit</code>, in their namespace only. Create <code>project/cluster-setup/rbac/team-a-developers.yaml</code>. This is the combination from earlier: a RoleBinding that points at a ClusterRole.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/cluster-setup/rbac/team-a-developers.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: developers-edit
+  namespace: team-a
+subjects:
+  - kind: Group
+    name: team-a-developers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit</code></pre>
+    </figure>
+
+    <p>Apply it, then test as a made-up developer named <code>dana</code>. The user doesn't need to exist. <code>--as-group</code> says which group to pretend she's in.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f project/cluster-setup/rbac/team-a-developers.yaml
+
+kubectl auth can-i create deployments -n team-a --as=dana --as-group=team-a-developers
+kubectl auth can-i create deployments -n scores --as=dana --as-group=team-a-developers
+kubectl auth can-i create rolebindings -n team-a --as=dana --as-group=team-a-developers
+kubectl auth can-i create secrets -n team-a --as=dana --as-group=team-a-developers
+kubectl auth can-i get nodes --as=dana --as-group=team-a-developers</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>rolebinding.rbac.authorization.k8s.io/developers-edit created
+yes
+no
+no
+yes
+Warning: resource 'nodes' is not namespace scoped
+
+no</code></pre>
+    </figure>
+
+    <p>Dana can deploy in <code>team-a</code> and nowhere else. She can't grant access to anyone, which is the line between <code>edit</code> and <code>admin</code>. She can create Secrets, which is worth knowing before you hand out <code>edit</code>.</p>
+    <p>The last answer is no for a structural reason. Nodes have no namespace, so no RoleBinding can ever grant them. That takes a ClusterRoleBinding, and you should be slow to write one.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a get rolebindings -o wide</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                ROLE               AGE   USERS   GROUPS              SERVICEACCOUNTS
+developers-edit     ClusterRole/edit   0s            team-a-developers   
+viewer-reads-pods   Role/pod-reader    0s                                team-a/viewer</code></pre>
+    </figure>
+
+    <p>That one command is the access review for a namespace: every grant, and who holds it.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="rbac-title">
+      <p class="tool-frame__title">
+        <span id="rbac-title">Try it: who can do what</span>
+        <span class="tag">Answers recorded from a real kind cluster</span>
+      </p>
+      <p id="try">Pick a subject and a request. The answer is what <code>kubectl auth can-i</code> returned on the cluster these lessons were tested on, with the two bindings above in place.</p>
+
+      <p><strong>Who is asking</strong></p>
+      <div class="btn-row" role="group" aria-label="Who is asking">
+        <button class="btn" type="button" data-group="who" data-value="viewer" aria-pressed="true">viewer (ServiceAccount)</button>
+        <button class="btn" type="button" data-group="who" data-value="dana" aria-pressed="false">dana (group team-a-developers)</button>
+      </div>
+      <p><strong>Verb, resource, namespace</strong></p>
+      <div class="btn-row" role="group" aria-label="Verb">
+        <button class="btn" type="button" data-group="verb" data-value="get" aria-pressed="true">get</button>
+        <button class="btn" type="button" data-group="verb" data-value="list" aria-pressed="false">list</button>
+        <button class="btn" type="button" data-group="verb" data-value="create" aria-pressed="false">create</button>
+        <button class="btn" type="button" data-group="verb" data-value="delete" aria-pressed="false">delete</button>
+      </div>
+      <div class="btn-row" role="group" aria-label="Resource">
+        <button class="btn" type="button" data-group="res" data-value="pods" aria-pressed="true">pods</button>
+        <button class="btn" type="button" data-group="res" data-value="secrets" aria-pressed="false">secrets</button>
+        <button class="btn" type="button" data-group="res" data-value="deployments" aria-pressed="false">deployments</button>
+        <button class="btn" type="button" data-group="res" data-value="rolebindings" aria-pressed="false">rolebindings</button>
+        <button class="btn" type="button" data-group="res" data-value="gateways" aria-pressed="false">gateways</button>
+      </div>
+      <div class="btn-row" role="group" aria-label="Namespace">
+        <button class="btn" type="button" data-group="ns" data-value="team-a" aria-pressed="true">-n team-a</button>
+        <button class="btn" type="button" data-group="ns" data-value="scores" aria-pressed="false">-n scores</button>
+      </div>
+
+      <ul class="event-log" aria-label="The command this represents"><li id="rb-cmd"></li></ul>
+      <p class="verdict" id="rb-verdict" role="status" aria-live="polite"></p>
+      <p class="tool-frame__status" id="rb-why"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Try <code>gateways</code> as dana. It's no, even in her own namespace. The built-in <code>edit</code> role only knows the resources Kubernetes ships with, and the Gateway API is installed separately. Remember that, because it causes a real failure in the next lesson.</p>
+
+    <h2 id="eks">On EKS: from IAM role to Kubernetes permission</h2>
+    <p>On kind, you are a certificate. On EKS, you are an IAM principal, and nothing in the cluster knows your IAM role until someone introduces it. You met that introduction in Module 4, Lesson 3: an <a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">access entry</a>, a record stored by EKS that says "this IAM role or user may authenticate to this cluster".</p>
+    <p>Back then there was one entry, yours, with the cluster admin policy. The Terraform module made it with <code>enable_cluster_creator_admin_permissions = true</code>. A team needs entries that grant much less.</p>
+    <p>An access entry alone only gets a principal through the first gate. For the second gate there are two routes.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Route</th><th>How it works</th><th>Use it when</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Route"><strong>Access policy</strong></td><td data-label="How">Attach an AWS-managed set of Kubernetes permissions to the entry, <a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policies.html">scoped to the cluster or to named namespaces</a>.</td><td data-label="Use when">One of the stock policies fits. No YAML in the cluster.</td></tr>
+          <tr><td data-label="Route"><strong>Kubernetes group</strong></td><td data-label="How">Put a group name on the entry, then bind that group with RBAC objects you write.</td><td data-label="Use when">You need something the stock policies don't cover.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The stock policies will look familiar. AWS describes them as <a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">similar to the user-facing cluster roles</a> you just used.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>EKS access policy</th><th>Closest built-in role</th><th>Typical scope</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Access policy"><code>AmazonEKSViewPolicy</code></td><td data-label="Built-in role"><code>view</code></td><td data-label="Scope">Namespace</td></tr>
+          <tr><td data-label="Access policy"><code>AmazonEKSEditPolicy</code></td><td data-label="Built-in role"><code>edit</code></td><td data-label="Scope">Namespace</td></tr>
+          <tr><td data-label="Access policy"><code>AmazonEKSAdminPolicy</code></td><td data-label="Built-in role"><code>admin</code></td><td data-label="Scope">Namespace</td></tr>
+          <tr><td data-label="Access policy"><code>AmazonEKSClusterAdminPolicy</code></td><td data-label="Built-in role"><code>cluster-admin</code></td><td data-label="Scope">Cluster</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>So the EKS version of "team A's developers get edit in team-a" is two AWS CLI calls. The command shapes are from the <a href="https://docs.aws.amazon.com/eks/latest/userguide/create-standard-access-entry-policy.html">EKS guide</a>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · read this, don't run it</span>
+      </header>
+      <pre><code class="language-bash">aws eks create-access-entry \
+  --cluster-name scores-staging \
+  --principal-arn arn:aws:iam::111122223333:role/team-a-developer
+
+aws eks associate-access-policy \
+  --cluster-name scores-staging \
+  --principal-arn arn:aws:iam::111122223333:role/team-a-developer \
+  --policy-arn arn:aws:eks::aws:cluster-access-policy/AmazonEKSEditPolicy \
+  --access-scope type=namespace,namespaces=team-a</code></pre>
+      <p class="code-block__note">These two commands weren't run for this course. The next lesson creates the same pair with Terraform, for the deploy pipeline's role.</p>
+    </figure>
+
+    <p>Two details matter later. An access policy holds Kubernetes permissions only. It <a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policies.html">includes no IAM permissions</a>, so it says nothing about ECR or S3. And you can't edit a stock policy or write your own. When one doesn't fit, AWS's answer is the second route: <a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">create RBAC objects and put a group name on the entry</a>.</p>
+
+    <h2 id="quota">A ceiling for the namespace</h2>
+    <p>Permissions say what a team may create. They don't say how much. One oversized Deployment in <code>team-a</code> can take the memory that <code>scores</code> needs. Two small objects prevent that.</p>
+    <ul>
+      <li>A <a href="https://kubernetes.io/docs/concepts/policy/resource-quotas/">ResourceQuota</a> caps the total a namespace can use: Pods, requested CPU, memory.</li>
+      <li>A <a href="https://kubernetes.io/docs/concepts/policy/limit-range/">LimitRange</a> fills in default requests and limits for containers that didn't set any.</li>
+    </ul>
+    <p>They come as a pair for a reason. Once a quota covers CPU or memory, the API server <a href="https://kubernetes.io/docs/concepts/policy/resource-quotas/">rejects Pods that don't declare those values</a>. The LimitRange supplies them, so a quick <code>kubectl run</code> still works.</p>
+    <p>Create <code>project/cluster-setup/rbac/team-a-quota.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/cluster-setup/rbac/team-a-quota.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: team-a
+  namespace: team-a
+spec:
+  hard:
+    pods: "10"
+    requests.cpu: "1"
+    requests.memory: 1Gi
+    limits.memory: 2Gi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: container-defaults
+  namespace: team-a
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      default:
+        memory: 128Mi</code></pre>
+    </figure>
+
+    <p>Apply it, then ask for more than the ceiling allows: twelve Pods where ten is the limit. The image is the tiny <code>pause</code> container that kind already has.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f project/cluster-setup/rbac/team-a-quota.yaml
+kubectl -n team-a create deployment big --image=registry.k8s.io/pause:3.10 --replicas=12
+kubectl -n team-a get deployment big
+kubectl -n team-a get events --field-selector reason=FailedCreate</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, events trimmed to one</span>
+      </header>
+      <pre><code>resourcequota/team-a created
+limitrange/container-defaults created
+deployment.apps/big created
+NAME   READY   UP-TO-DATE   AVAILABLE   AGE
+big    10/12   10           10          8s
+LAST SEEN   TYPE      REASON         OBJECT                     MESSAGE
+8s          Warning   FailedCreate   replicaset/big-5446bdc9b   Error creating: pods "big-5446bdc9b-jqk4v" is forbidden: exceeded quota: team-a, requested: pods=1, used: pods=10, limited: pods=10</code></pre>
+    </figure>
+
+    <p>Ten of the twelve Pods are running. The Deployment looks stuck, and <code>kubectl get pods</code> shows nothing wrong, because the two missing Pods were never created. The reason is only in the events, on the ReplicaSet. That's the Module 1 habit again: when the count is short, read the events of whatever owns the Pods.</p>
+    <p>Look at what the quota counted, and what the LimitRange added to a container that asked for nothing.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n team-a describe resourcequota team-a
+kubectl -n team-a get pod -l app=big -o jsonpath='{.items[0].spec.containers[0].resources}'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Name:            team-a
+Namespace:       team-a
+Resource         Used    Hard
+--------         ----    ----
+limits.memory    1280Mi  2Gi
+pods             10      10
+requests.cpu     500m    1
+requests.memory  640Mi   1Gi
+{"limits":{"memory":"128Mi"},"requests":{"cpu":"50m","memory":"64Mi"}}</code></pre>
+    </figure>
+
+    <p>Ten Pods at 50m each is the 500m you see used. The numbers in this file are for a laptop. On a real cluster you'd size them from what the team runs, and revisit them when the team says they're tight.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up</span>
+      <p>Delete the namespace. Everything in this lesson lived inside it, so one command removes the Deployment, the ServiceAccount, the Role, both bindings, the quota, and the limit range.</p>
+      <p><code>kubectl delete namespace team-a</code></p>
+      <p>Keep the three files. Lesson 5 applies <code>team-a.yaml</code> again for the break-and-fix lab.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. You want one team to have the built-in <code>edit</code> permissions in their namespace only. What do you create?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>A ClusterRoleBinding from the team's group to <code>edit</code>.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>A RoleBinding in their namespace from the team's group to the ClusterRole <code>edit</code>.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>A copy of <code>edit</code> as a Role in their namespace, and nothing else.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. A RoleBinding to a ClusterRole grants those rules inside the binding&#x27;s namespace and nowhere else." data-wrong="Not quite. A ClusterRoleBinding grants it everywhere, and a Role with no binding grants nothing. Look at developers-edit again."></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>2. A Pod's logs show: <code>User "system:serviceaccount:team-a:viewer" cannot list resource "secrets" in API group "" in the namespace "team-a"</code>. Which gate refused it?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Authentication. The cluster doesn't know who the caller is.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Authorization. The cluster knows the caller and no rule allows this verb on this resource here.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Neither. The Secret doesn't exist.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The message names the user, so authentication worked. What&#x27;s missing is a grant." data-wrong="Not quite. The message names the user, which only happens after authentication succeeds."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. On EKS, an IAM role has an access entry with <code>AmazonEKSEditPolicy</code> scoped to namespace <code>scores</code>. What can it do?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Edit Kubernetes objects in <code>scores</code>, and push images to ECR.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Edit Kubernetes objects in every namespace.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Edit most Kubernetes objects in <code>scores</code>. Anything in AWS still needs IAM permissions on the role.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Access policies carry Kubernetes permissions only, and the scope limits them to the namespaces you named." data-wrong="Not quite. An access policy has no IAM permissions in it, and this one was scoped to a single namespace."></p>
+      </fieldset>
+
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"A new developer joins a team that deploys to EKS. Walk me through giving them access to their team's namespace and nothing else." Answer in under two minutes, without notes. Name both gates. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Every request passes authentication (who) and then authorization (may they). RBAC is the second one, and it only ever adds permissions.</li>
+      <li>Role and ClusterRole say what. RoleBinding and ClusterRoleBinding say who. A RoleBinding to a ClusterRole grants it in one namespace.</li>
+      <li>Programs are ServiceAccounts, which are objects. People are names and groups reported by the authenticator. Bind groups.</li>
+      <li><code>kubectl auth can-i</code> with <code>--as</code> tests a permission without deploying anything. <code>--list</code> shows all of them.</li>
+      <li>A Forbidden message names the user, verb, resource, API group, and namespace. Those are the fields of the rule that's missing.</li>
+      <li>On EKS, an access entry lets an IAM principal in. An access policy or a Kubernetes group decides what it can do.</li>
+      <li>ResourceQuota caps a namespace. LimitRange supplies the defaults that make the quota livable.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m5-l1" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (11)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>. The Kubernetes Authors, kubernetes.io. Roles, bindings, additive rules, RoleBinding to a ClusterRole, and the user-facing roles.</li>
+        <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/authentication/">Authenticating</a>. The Kubernetes Authors, kubernetes.io. Users, groups, and why there is no user object.</li>
+        <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/authorization/">Authorization</a>. The Kubernetes Authors, kubernetes.io. How a request is authorized.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/security/service-accounts/">Service Accounts</a>. The Kubernetes Authors, kubernetes.io. What a ServiceAccount is for.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/">kubectl auth can-i</a>. The Kubernetes Authors, kubernetes.io. The command, <code>--list</code>, and <code>--as</code>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/policy/resource-quotas/">Resource Quotas</a>. The Kubernetes Authors, kubernetes.io. Namespace totals, and the requirement to declare requests and limits.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/policy/limit-range/">Limit Ranges</a>. The Kubernetes Authors, kubernetes.io. Default requests and limits per container.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a>. Amazon Web Services, EKS User Guide. What an access entry is.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policies.html">Associate access policies with access entries</a>. Amazon Web Services, EKS User Guide. Cluster and namespace scope, and Kubernetes-only permissions.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">Review access policy permissions</a>. Amazon Web Services, EKS User Guide. What each policy allows, and the group route when none fits.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security_iam_service-with-iam.html">How Amazon ECS works with IAM</a>. Amazon Web Services, ECS Developer Guide. ECS permissions are IAM policies on the ECS API.</li>
+      </ul>
+      <p>Also linked: <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>, <a href="https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/">Managing Service Accounts</a>, and <a href="https://kubernetes.io/docs/reference/access-authn-authz/user-impersonation/">User impersonation</a> (kubernetes.io), and <a href="https://docs.aws.amazon.com/eks/latest/userguide/create-standard-access-entry-policy.html">Create an access entry using an access policy</a> (EKS User Guide). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-04-eks/lesson-07-deploy-break-and-fix.html">← Module 4 · Deploy the chart, and break and fix</a>
+      <a class="btn" href="../module-05-team-ready/lesson-02-github-actions-oidc.html">GitHub Actions to staging with OIDC →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  var pick = { who: "viewer", verb: "get", res: "pods", ns: "team-a" };
+  // Recorded with kubectl auth can-i on kind, Kubernetes 1.37. Anything not listed was "no".
+  var ALLOWED = {
+    viewer: { "team-a": { pods: ["get", "list"] } },
+    dana: { "team-a": { pods: ["get", "list", "create", "delete"], secrets: ["get", "list", "create", "delete"], deployments: ["get", "list", "create", "delete"] } }
+  };
+  var SUBJECT = {
+    viewer: "--as=system:serviceaccount:team-a:viewer",
+    dana: "--as=dana --as-group=team-a-developers"
+  };
+
+  function why(ok, verb, res, ns) {
+    if (ok && pick.who === "viewer") return "Granted by RoleBinding viewer-reads-pods, which points at Role pod-reader: get, list, and watch on pods in team-a.";
+    if (ok) return "Granted by RoleBinding developers-edit, which points at the built-in ClusterRole edit, inside team-a only.";
+    if (ns !== "team-a") return "Both bindings live in team-a. Nothing grants this subject anything in " + ns + ".";
+    if (pick.who === "viewer" && res !== "pods") return "The Role pod-reader has one rule, and it only names pods.";
+    if (pick.who === "viewer") return "The Role pod-reader allows get, list, and watch. It doesn't allow " + verb + ".";
+    if (res === "rolebindings") return "The edit role leaves out Roles and RoleBindings on purpose. Managing access takes the admin role.";
+    return "The built-in edit role doesn't cover the Gateway API, which is installed separately from Kubernetes.";
+  }
+
+  function render() {
+    var who = pick.who, verb = pick.verb, res = pick.res, ns = pick.ns;
+    var list = ((ALLOWED[who][ns] || {})[res]) || [];
+    var ok = list.indexOf(verb) !== -1;
+    document.querySelectorAll("[data-group]").forEach(function (b) {
+      b.setAttribute("aria-pressed", pick[b.getAttribute("data-group")] === b.getAttribute("data-value") ? "true" : "false");
+    });
+    el("rb-cmd").textContent = "kubectl auth can-i " + verb + " " + res + " -n " + ns + " " + SUBJECT[who];
+    var v = el("rb-verdict");
+    v.setAttribute("data-state", ok ? "ok" : "bad");
+    v.textContent = ok ? "\u2713 yes" : "\u2715 no";
+    el("rb-why").textContent = why(ok, verb, res, ns);
+  }
+
+  document.querySelectorAll("[data-group]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      pick[b.getAttribute("data-group")] = b.getAttribute("data-value");
+      render();
+    });
+  });
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "\u2713 " : "\u2715 ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

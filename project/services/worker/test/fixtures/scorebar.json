@@ -1,0 +1,24 @@
+{
+  "SiteKit": {
+    "Scorebar": [
+      { "ID": "9001", "SeasonID": "21", "GameDateISO8601": "2030-12-10T19:00:00-08:00", "GameStatus": "4", "GameStatusStringLong": "Final",
+        "HomeCode": "AAA", "HomeLongName": "Alder Anchors", "HomeGoals": "3",
+        "VisitorCode": "BBB", "VisitorLongName": "Birch Bolts", "VisitorGoals": "2", "venue_name": "Fixture Arena" },
+      { "ID": "9002", "SeasonID": "21", "GameDateISO8601": "2030-12-12T19:00:00-05:00", "GameStatus": "4", "GameStatusStringLong": "Final 1st OT",
+        "HomeCode": "BBB", "HomeLongName": "Birch Bolts", "HomeGoals": "1",
+        "VisitorCode": "AAA", "VisitorLongName": "Alder Anchors", "VisitorGoals": "2", "venue_name": "Fixture Dome" },
+      { "ID": "9003", "SeasonID": "21", "GameDateISO8601": "2030-12-20T14:00:00-05:00", "GameStatus": "1", "GameStatusStringLong": "2:00 pm EST",
+        "HomeCode": "AAA", "HomeLongName": "Alder Anchors", "HomeGoals": "0",
+        "VisitorCode": "CCC", "VisitorLongName": "Cedar Comets", "VisitorGoals": "0", "venue_name": "Fixture Arena" },
+      { "ID": "9004", "SeasonID": "22", "GameDateISO8601": "2031-04-22T19:00:00-04:00", "GameStatus": "2", "GameStatusStringLong": "In Progress",
+        "HomeCode": "CCC", "HomeLongName": "Cedar Comets", "HomeGoals": "1",
+        "VisitorCode": "AAA", "VisitorLongName": "Alder Anchors", "VisitorGoals": "1", "venue_name": "Fixture Rink" },
+      { "ID": "8000", "SeasonID": "19", "GameDateISO8601": "2030-05-01T19:00:00-04:00", "GameStatus": "4", "GameStatusStringLong": "Final",
+        "HomeCode": "AAA", "HomeLongName": "Alder Anchors", "HomeGoals": "5",
+        "VisitorCode": "BBB", "VisitorLongName": "Birch Bolts", "VisitorGoals": "0", "venue_name": "Fixture Arena" },
+      { "ID": "9005", "SeasonID": "21", "GameDateISO8601": "not a date", "GameStatus": "4", "GameStatusStringLong": "Final",
+        "HomeCode": "AAA", "HomeLongName": "Alder Anchors", "HomeGoals": "x",
+        "VisitorCode": "", "VisitorLongName": "", "VisitorGoals": "0", "venue_name": "" }
+    ]
+  }
+}

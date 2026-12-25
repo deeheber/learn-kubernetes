@@ -1,0 +1,40 @@
+{{- if not (has .Values.database.mode (list "internal" "external")) -}}
+{{- fail (printf "database.mode must be internal or external, got %q" .Values.database.mode) -}}
+{{- end -}}
+{{- if not (has .Values.notify.mode (list "log" "sns")) -}}
+{{- fail (printf "notify.mode must be log or sns, got %q" .Values.notify.mode) -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "st.name" (dict "root" . "part" "common") }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "config") | nindent 4 }}
+data:
+  LEAGUE: {{ .Values.league.name | quote }}
+  FOLLOWED_TEAMS: {{ .Values.league.followedTeams | quote }}
+  PGDATABASE: {{ .Values.database.name | quote }}
+  PGUSER: {{ .Values.database.user | quote }}
+  {{- if eq .Values.database.mode "internal" }}
+  PGHOST: {{ include "st.name" (dict "root" . "part" "postgres") }}
+  PGPORT: "5432"
+  {{- else }}
+  PGHOST: {{ required "database.external.host is required when database.mode is external" .Values.database.external.host | quote }}
+  PGPORT: {{ .Values.database.external.port | quote }}
+  PGSSLMODE: require
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "st.name" (dict "root" . "part" "league") }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "config") | nindent 4 }}
+data:
+  FEED_BASE_URL: {{ .Values.league.feed.baseUrl | quote }}
+  FEED_CLIENT_CODE: {{ .Values.league.feed.clientCode | quote }}
+  FEED_LEAGUE_ID: {{ .Values.league.feed.leagueId | quote }}
+  NOTIFY_MODE: {{ .Values.notify.mode | quote }}
+  {{- if eq .Values.notify.mode "sns" }}
+  SNS_TOPIC_ARN: {{ required "notify.snsTopicArn is required when notify.mode is sns" .Values.notify.snsTopicArn | quote }}
+  {{- end }}

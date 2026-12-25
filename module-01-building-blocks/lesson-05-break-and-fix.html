@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Break and fix: four ways a Pod fails · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 1 · Building blocks</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 5</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 1 · Lesson 5</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Break and fix: four ways a Pod fails</h1>
+    <p>You'll break four Pods on purpose, each in a different way, and work out what's wrong from the cluster side. These four are the failures you'll meet first on any cluster.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>This is the lab that closes Module 1. You know the loop, the objects, configuration, probes, and resources. Lesson 4 left the <code>m1-lab</code> namespace empty. If you deleted it, run <code>kubectl create namespace m1-lab</code> first.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Tell a crash loop, an image pull error, an unschedulable Pod, and an out-of-memory kill apart from one <code>kubectl get pods</code>.</li>
+      <li>Pick the right first command for each one.</li>
+      <li>Read exit codes, container states, and events in <code>kubectl describe</code>.</li>
+      <li>Explain why you can't edit most of a running Pod, and what to do instead.</li>
+      <li>Answer the Module 1 interview questions out loud.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#tools">Three commands, three questions</a></li>
+        <li><a href="#setup">Break four Pods</a></li>
+        <li><a href="#triage">Read the table first</a></li>
+        <li><a href="#crasher">Case 1: the crash loop</a></li>
+        <li><a href="#typo">Case 2: the image that won't pull</a></li>
+        <li><a href="#greedy">Case 3: the Pod nobody will take</a></li>
+        <li><a href="#hungry">Case 4: the out-of-memory kill</a></li>
+        <li><a href="#flow">A flow you can reuse</a></li>
+        <li><a href="#interview">Module 1 interview questions</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="tools">Three commands, three questions</h2>
+    <p>Debugging a Pod is mostly <a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/">asking three questions in order</a>. Each has its own command.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Question</th><th>Command</th><th>Who's answering</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Question">What state is it in?</td><td data-label="Command"><code>kubectl get pods</code></td><td data-label="Who's answering">A one-line summary of status.</td></tr>
+          <tr><td data-label="Question">What did the cluster do to it?</td><td data-label="Command"><code>kubectl describe pod</code></td><td data-label="Who's answering">The scheduler and the kubelet, through container states and events.</td></tr>
+          <tr><td data-label="Question">What did the app say?</td><td data-label="Command"><code>kubectl logs</code></td><td data-label="Who's answering">Your own code, through stdout and stderr.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The skill is knowing which question a symptom calls for. If the container never started, the app has said nothing, and <code>logs</code> is the wrong place to look.</p>
+
+    <h2 id="setup">Break four Pods</h2>
+    <p>Make a folder named <code>breakfix</code> and save these four files in it. Type them without studying them. Each one is broken in one way, and the point is to find out how from the cluster's side.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · breakfix/crasher.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Pod
+metadata:
+  name: crasher
+spec:
+  containers:
+    - name: crasher
+      image: busybox:1.37
+      command: ["sh", "-c"]
+      args:
+        - |
+          echo "worker starting"
+          if [ -z "$DATABASE_URL" ]; then
+            echo "FATAL: DATABASE_URL is not set" &gt;&amp;2
+            exit 1
+          fi
+          echo "connected, working"
+          sleep 3600</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · breakfix/typo.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Pod
+metadata:
+  name: typo
+spec:
+  containers:
+    - name: typo
+      image: nginx:1.29-oops</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · breakfix/greedy.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Pod
+metadata:
+  name: greedy
+spec:
+  containers:
+    - name: greedy
+      image: busybox:1.37
+      command: ["sleep", "3600"]
+      resources:
+        requests:
+          cpu: "64"
+          memory: 256Gi</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · breakfix/hungry.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Pod
+metadata:
+  name: hungry
+spec:
+  containers:
+    - name: hungry
+      image: polinux/stress:1.0.4
+      command: ["stress"]
+      args: ["--vm", "1", "--vm-bytes", "128M"]
+      resources:
+        requests:
+          memory: 32Mi
+        limits:
+          memory: 64Mi</code></pre>
+    </figure>
+
+    <p>They're bare Pods on purpose. With no Deployment in the way, every symptom belongs to one Pod with a short name. It also sets up Case 1, where you'll try to edit a running Pod.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f breakfix/</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod/crasher created
+pod/greedy created
+pod/hungry created
+pod/typo created</code></pre>
+    </figure>
+
+    <h2 id="triage">Read the table first</h2>
+    <p>Wait about a minute, then look.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab get pods</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME      READY   STATUS             RESTARTS      AGE
+crasher   0/1     Error              3 (65s ago)   80s
+greedy    0/1     Pending            0             80s
+hungry    0/1     OOMKilled          3 (67s ago)   80s
+typo      0/1     ImagePullBackOff   0             80s</code></pre>
+      <p class="code-block__note">Real output from a kind cluster running Kubernetes 1.37, 80 seconds after the apply.</p>
+    </figure>
+
+    <p>Four Pods, four different problems, and the table already sorts them into two groups:</p>
+    <ul>
+      <li><strong>Restarts climbing</strong> (<code>crasher</code>, <code>hungry</code>): the container starts and then dies. Something is wrong inside it or with its limits.</li>
+      <li><strong>Restarts at zero, never ready</strong> (<code>typo</code>, <code>greedy</code>): the container has never started. Something is wrong before your code runs.</li>
+    </ul>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ The STATUS column moves</span>
+      <p>You may see <code>CrashLoopBackOff</code> where this output says <code>Error</code> or <code>OOMKilled</code>. All of them are right. The column shows whatever the container is doing this second, and a crashing container cycles.</p>
+    </aside>
+
+    <p>Here's the same four Pods in the first 45 seconds, from <code>kubectl -n m1-lab get pods --watch</code>:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME      READY   STATUS              RESTARTS   AGE
+... (output trimmed)
+crasher   0/1     Error               0          1s
+hungry    0/1     OOMKilled           0          1s
+hungry    1/1     Running             1 (1s ago)   1s
+crasher   1/1     Running             1 (1s ago)   1s
+crasher   0/1     Error               1 (2s ago)   2s
+hungry    0/1     OOMKilled           1 (2s ago)   2s
+typo      0/1     ErrImagePull        0            3s
+hungry    0/1     CrashLoopBackOff    1 (12s ago)   13s
+hungry    1/1     Running             2 (12s ago)   13s
+hungry    0/1     OOMKilled           2 (13s ago)   14s
+typo      0/1     ImagePullBackOff    0             14s
+crasher   0/1     CrashLoopBackOff    1 (14s ago)   15s
+crasher   1/1     Running             2 (14s ago)   15s
+crasher   0/1     Error               2 (15s ago)   16s
+typo      0/1     ErrImagePull        0             27s
+typo      0/1     ImagePullBackOff    0             41s
+crasher   0/1     CrashLoopBackOff    2 (28s ago)   43s
+hungry    0/1     CrashLoopBackOff    2 (30s ago)   43s
+crasher   1/1     Running             3 (28s ago)   43s
+hungry    1/1     Running             3 (30s ago)   43s
+crasher   0/1     Error               3 (29s ago)   44s
+hungry    0/1     OOMKilled           3 (31s ago)   44s</code></pre>
+    </figure>
+
+    <p>Follow <code>crasher</code> down the list: <code>Error</code>, <code>Running</code>, <code>Error</code>, <code>CrashLoopBackOff</code>, <code>Running</code>, <code>Error</code>. The kubelet restarts a failed container <a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-restarts">with a growing delay</a>, 10 seconds, then 20, then 40, up to 5 minutes. <code>CrashLoopBackOff</code> is the name for the waiting part. It's a symptom and never a cause.</p>
+
+    <hr class="divider">
+
+    <h2 id="crasher">Case 1: the crash loop</h2>
+    <p>The container starts, so the app had a chance to speak. Ask it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab logs crasher</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>FATAL: DATABASE_URL is not set
+worker starting</code></pre>
+    </figure>
+
+    <p>There's the cause, in the app's own words. The two lines are out of order because one went to stderr and one to stdout. Logs first is nearly always right for a crash loop.</p>
+
+    <h3>When to add --previous</h3>
+    <p>Many guides tell you to reach for <a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/#examine-pod-logs"><code>kubectl logs --previous</code></a> straight away. Try it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab logs crasher --previous</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>unable to retrieve container logs for containerd://4dc8beef1d4cc7998ac739294a92b611ec654500453768163079a8f24d3a7834</code></pre>
+      <p class="code-block__note">Your container ID will differ.</p>
+    </figure>
+
+    <p>On this cluster it failed. Plain <code>kubectl logs</code> had already shown the most recent failed run. <code>--previous</code> asks for the run before that one, and its log was no longer on the node.</p>
+    <p>So the order is: <code>kubectl logs</code> first. Use <code>--previous</code> when the container is running again right now, because then plain <code>logs</code> shows the new, healthy-looking run and the crash you care about is one back.</p>
+
+    <h3>What the cluster saw</h3>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab describe pod crasher</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>    State:          Terminated
+      Reason:       Error
+      Exit Code:    1
+      Started:      Thu, 24 Dec 2026 13:02:26 -0800
+      Finished:     Thu, 24 Dec 2026 13:02:26 -0800
+    Last State:     Terminated
+      Reason:       Error
+      Exit Code:    1
+      Started:      Thu, 24 Dec 2026 13:01:58 -0800
+      Finished:     Thu, 24 Dec 2026 13:01:58 -0800
+    Ready:          False
+    Restart Count:  3
+    Environment:    &lt;none&gt;
+... (output trimmed)
+Events:
+  Type     Reason     Age                From               Message
+  ----     ------     ----               ----               -------
+  Normal   Scheduled  80s                default-scheduler  Successfully assigned m1-lab/crasher to scores-control-plane
+  Normal   Pulled     37s (x4 over 80s)  kubelet            spec.containers{crasher}: Container image "busybox:1.37" already present on machine and can be accessed by the pod
+  Normal   Created    37s (x4 over 80s)  kubelet            spec.containers{crasher}: Container created
+  Normal   Started    37s (x4 over 80s)  kubelet            spec.containers{crasher}: Container started
+  Warning  BackOff    36s (x3 over 78s)  kubelet            spec.containers{crasher}: Back-off restarting failed container crasher in pod crasher_m1-lab(a012cefd-da0c-478b-8811-57c8eaeea70b)</code></pre>
+    </figure>
+
+    <p>Three things to read here:</p>
+    <ul>
+      <li><strong>Exit Code 1.</strong> The process chose to exit with an error. Nothing killed it.</li>
+      <li><strong>Started and Finished in the same second.</strong> It dies at once, every time. That points at startup configuration, not at load.</li>
+      <li><strong>Environment: &lt;none&gt;.</strong> The app wants <code>DATABASE_URL</code>, and the Pod doesn't set any variables.</li>
+    </ul>
+
+    <h3>Fix it, and hit a wall</h3>
+    <p>Add the variable to <code>breakfix/crasher.yaml</code>, above <code>command</code>, and apply.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · breakfix/crasher.yaml</span>
+      </header>
+      <pre><code>      image: busybox:1.37
+<span class="diff-add">+      env:</span><span class="diff-add">+        - name: DATABASE_URL</span><span class="diff-add">+          value: postgres://scores@postgres:5432/scores</span>      command: ["sh", "-c"]</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f breakfix/crasher.yaml</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>The Pod "crasher" is invalid: spec: Forbidden: pod updates may not change fields other than `spec.containers[*].image`,`spec.initContainers[*].image`,`spec.activeDeadlineSeconds`,`spec.tolerations` (only additions to existing tolerations),`spec.terminationGracePeriodSeconds` (allow it to be set to 1 if it was previously negative)
+@@ -107,7 +107,13 @@
+    "WorkingDir": "",
+    "Ports": null,
+    "EnvFrom": null,
+-   "Env": null,
++   "Env": [
++    {
++     "Name": "DATABASE_URL",
++     "Value": "postgres://scores@postgres:5432/scores",
++     "ValueFrom": null
++    }
++   ],
+    "Resources": {
+     "Limits": null,
+     "Requests": null,</code></pre>
+    </figure>
+
+    <p>The apply was refused. Once a Pod exists, <a href="https://kubernetes.io/docs/concepts/workloads/pods/#pod-update-and-replacement">you can change very little of it</a>: the image and a few other fields. Environment variables aren't on the list.</p>
+    <p>This is the other reason you write Deployments. Change a Deployment's template and it makes new Pods for you. A bare Pod you replace by hand.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete pod crasher
+kubectl -n m1-lab apply -f breakfix/crasher.yaml
+kubectl -n m1-lab get pod crasher
+kubectl -n m1-lab logs crasher</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod "crasher" deleted from m1-lab namespace
+pod/crasher created
+NAME      READY   STATUS    RESTARTS   AGE
+crasher   1/1     Running   0          6s
+worker starting
+connected, working</code></pre>
+      <p class="code-block__note">Output of the four commands, in order.</p>
+    </figure>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ Crash loop</span>
+      <p>Restarts climbing, exit code that isn't 0. First command: <code>kubectl logs</code>. Then <code>describe</code> for the exit code and the environment. The fix is almost always in your config or your code.</p>
+    </aside>
+
+    <h2 id="typo">Case 2: the image that won't pull</h2>
+    <p>Zero restarts, so the container never ran. Prove that logs can't help.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab logs typo</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error from server (BadRequest): container "typo" in pod "typo" is waiting to start: trying and failing to pull image</code></pre>
+    </figure>
+
+    <p>No container, no logs. The kubelet is the one with something to say, and the kubelet speaks through events.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab describe pod typo</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>    Image:          nginx:1.29-oops
+... (output trimmed)
+    State:          Waiting
+      Reason:       ImagePullBackOff
+    Ready:          False
+    Restart Count:  0
+... (output trimmed)
+Events:
+  Type     Reason     Age                From               Message
+  ----     ------     ----               ----               -------
+  Normal   Scheduled  87s                default-scheduler  Successfully assigned m1-lab/typo to scores-control-plane
+  Normal   Pulling    46s (x3 over 87s)  kubelet            spec.containers{typo}: Pulling image "nginx:1.29-oops"
+  Warning  Failed     45s (x3 over 85s)  kubelet            spec.containers{typo}: Failed to pull image "nginx:1.29-oops": rpc error: code = NotFound desc = failed to pull and unpack image "docker.io/library/nginx:1.29-oops": failed to resolve reference "docker.io/library/nginx:1.29-oops": docker.io/library/nginx:1.29-oops: not found
+  Warning  Failed     45s (x3 over 85s)  kubelet            spec.containers{typo}: Error: ErrImagePull
+  Normal   BackOff    10s (x5 over 84s)  kubelet            spec.containers{typo}: Back-off pulling image "nginx:1.29-oops"
+  Warning  Failed     10s (x5 over 84s)  kubelet            spec.containers{typo}: Error: ImagePullBackOff</code></pre>
+    </figure>
+
+    <p>Scroll right on the first <code>Failed</code> event. The registry answered <code>not found</code> for <code>nginx:1.29-oops</code>. That's a tag that doesn't exist.</p>
+    <p>The two status words are one problem at two moments. <code>ErrImagePull</code> is a pull that just failed. <a href="https://kubernetes.io/docs/concepts/containers/images/#imagepullbackoff"><code>ImagePullBackOff</code></a> is the kubelet waiting before it tries again, with a delay that grows to 5 minutes.</p>
+    <p>The message is what separates the causes. <code>not found</code> means a wrong name or tag. An authorization error means the image exists and this node isn't allowed to pull it, which you'll meet with a private registry in Module 4.</p>
+
+    <h3>Fix it in place</h3>
+    <p>The image is one of the few fields you can change on a live Pod. Correct the tag to <code>nginx:1.29</code> in <code>breakfix/typo.yaml</code> and apply.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f breakfix/typo.yaml
+kubectl -n m1-lab get pod typo</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod/typo configured</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME   READY   STATUS    RESTARTS   AGE
+typo   1/1     Running   0          87s</code></pre>
+    </figure>
+
+    <p>Same Pod, same age, now running. If yours still says <code>ImagePullBackOff</code>, wait. The kubelet picks up the new image on its next retry.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ Image pull error</span>
+      <p>Zero restarts, <code>ErrImagePull</code> or <code>ImagePullBackOff</code>. First command: <code>kubectl describe pod</code>, and read the <code>Failed</code> event to the end. Skip <code>logs</code>.</p>
+    </aside>
+
+    <h2 id="greedy">Case 3: the Pod nobody will take</h2>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab get pod greedy -o wide</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME     READY   STATUS    RESTARTS   AGE   IP       NODE     NOMINATED NODE   READINESS GATES
+greedy   0/1     Pending   0          88s   &lt;none&gt;   &lt;none&gt;   &lt;none&gt;           &lt;none&gt;</code></pre>
+    </figure>
+
+    <p><code>Pending</code>, and the <code>NODE</code> column is empty. No node means no kubelet, no container, and no logs. <code>kubectl logs greedy</code> prints nothing at all. The only component that has dealt with this Pod is the scheduler.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab describe pod greedy</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Node:             &lt;none&gt;
+... (output trimmed)
+    Requests:
+      cpu:        64
+      memory:     256Gi
+... (output trimmed)
+Events:
+  Type     Reason            Age               From               Message
+  ----     ------            ----              ----               -------
+  Warning  FailedScheduling  8s (x8 over 88s)  default-scheduler  0/1 nodes are available: 1 Insufficient cpu, 1 Insufficient memory. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.</code></pre>
+    </figure>
+
+    <p>Read the event as a sentence. Of 1 node, 0 are available. It fails on CPU and it fails on memory. The Pod asks for 64 CPUs and 256Gi. Compare that with what the node has.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl describe node scores-control-plane</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Allocatable:
+  cpu:                10
+... (output trimmed)
+  memory:             15970Mi
+... (output trimmed)
+Allocated resources:
+  (Total limits may be over 100 percent, i.e., overcommitted.)
+  Resource           Requests      Limits
+  --------           --------      ------
+  cpu                2350m (23%)   0 (0%)
+  memory             2698Mi (16%)  4756Mi (29%)</code></pre>
+      <p class="code-block__note">This cluster had other workloads running when the output was captured, so your totals will be lower.</p>
+    </figure>
+
+    <p>Ten CPUs and about 16Gi. This Pod can never fit. As Lesson 4 showed, the scheduler compares <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/#kube-scheduler-implementation">requests against what's left unrequested</a>. How busy the node is doesn't come into it.</p>
+    <p>A Pod can also be <a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#my-pod-stays-pending">stuck in Pending</a> for reasons that have nothing to do with size. The event names the reason each time, so the first command doesn't change.</p>
+
+    <h3>Fix it</h3>
+    <p>Ask for something sensible in <code>breakfix/greedy.yaml</code>. Requests aren't editable on a live Pod with <code>apply</code> either, so replace it.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · breakfix/greedy.yaml</span>
+      </header>
+      <pre><code>        requests:
+<span class="diff-del">-          cpu: "64"</span><span class="diff-del">-          memory: 256Gi</span><span class="diff-add">+          cpu: 50m</span><span class="diff-add">+          memory: 64Mi</span></code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete pod greedy
+kubectl -n m1-lab apply -f breakfix/greedy.yaml
+kubectl -n m1-lab get pod greedy -o wide</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod "greedy" deleted from m1-lab namespace
+pod/greedy created
+NAME     READY   STATUS    RESTARTS   AGE   IP             NODE                   NOMINATED NODE   READINESS GATES
+greedy   1/1     Running   0          6s    10.244.0.153   scores-control-plane   &lt;none&gt;           &lt;none&gt;</code></pre>
+      <p class="code-block__note">Output of the three commands, in order.</p>
+    </figure>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ Unschedulable</span>
+      <p><code>Pending</code> with no node. First command: <code>kubectl describe pod</code>, and read the <code>FailedScheduling</code> event. Then <code>kubectl describe node</code> to compare.</p>
+    </aside>
+
+    <h2 id="hungry">Case 4: the out-of-memory kill</h2>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab get pod hungry
+kubectl -n m1-lab logs hungry</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab get pod hungry
+NAME     READY   STATUS      RESTARTS      AGE
+hungry   0/1     OOMKilled   3 (81s ago)   94s
+$ kubectl -n m1-lab logs hungry
+stress: info: [1] dispatching hogs: 0 cpu, 0 io, 1 vm, 0 hdd</code></pre>
+    </figure>
+
+    <p>Restarts are climbing like the crash loop, but look at the log. It has one ordinary startup line and then nothing, with no error and no stack trace. Something stopped the app from outside before it could log why.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab describe pod hungry</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>    Args:
+      --vm
+      1
+      --vm-bytes
+      128M
+    State:          Terminated
+      Reason:       OOMKilled
+      Exit Code:    137
+... (output trimmed)
+    Restart Count:  3
+    Limits:
+      memory:  64Mi
+    Requests:
+      memory:     32Mi
+... (output trimmed)
+Events:
+  Type     Reason     Age                From               Message
+  ----     ------     ----               ----               -------
+  Normal   Scheduled  94s                default-scheduler  Successfully assigned m1-lab/hungry to scores-control-plane
+  Normal   Pulled     51s (x4 over 94s)  kubelet            spec.containers{hungry}: Container image "polinux/stress:1.0.4" already present on machine and can be accessed by the pod
+  Normal   Created    51s (x4 over 94s)  kubelet            spec.containers{hungry}: Container created
+  Normal   Started    51s (x4 over 94s)  kubelet            spec.containers{hungry}: Container started
+  Warning  BackOff    50s (x3 over 92s)  kubelet            spec.containers{hungry}: Back-off restarting failed container hungry in pod hungry_m1-lab(f390134b-b259-4ad2-a22b-5021d6c63815)</code></pre>
+    </figure>
+
+    <p>Put three lines together:</p>
+    <ul>
+      <li><strong>Reason: OOMKilled.</strong> The kernel killed the container for <a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#how-pods-with-resource-limits-are-run">using more memory than its limit</a>.</li>
+      <li><strong>Exit Code 137.</strong> That's 128 plus 9, and 9 is the kill signal. The process didn't choose this.</li>
+      <li><strong>Limits: memory 64Mi</strong>, and the args ask for a 128M allocation. It can never fit.</li>
+    </ul>
+    <p>The events don't mention memory. They only say <code>BackOff</code>. The cause is in the container's <code>State</code> and <code>Last State</code>, which is why you read the whole of <code>describe</code> and not only the bottom.</p>
+
+    <h3>Fix it</h3>
+    <p>Here the limit is plainly too small for the job, so raise it in <code>breakfix/hungry.yaml</code> and replace the Pod.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · breakfix/hungry.yaml</span>
+      </header>
+      <pre><code>        limits:
+<span class="diff-del">-          memory: 64Mi</span><span class="diff-add">+          memory: 256Mi</span></code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete pod hungry
+kubectl -n m1-lab apply -f breakfix/hungry.yaml
+kubectl -n m1-lab get pods</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod "hungry" deleted from m1-lab namespace
+pod/hungry created
+NAME      READY   STATUS    RESTARTS   AGE
+crasher   1/1     Running   0          44s
+greedy    1/1     Running   0          37s
+hungry    1/1     Running   0          31s
+typo      1/1     Running   0          2m5s</code></pre>
+      <p class="code-block__note">Output of the three commands, in order.</p>
+    </figure>
+
+    <p>All four running. On a real service, raising the limit is one of two fixes. The other is finding out why memory grows. A limit that keeps getting raised is a leak you haven't found yet.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ Out-of-memory kill</span>
+      <p>Restarts climbing, logs that just stop, <code>OOMKilled</code> and exit code 137. First command: <code>kubectl describe pod</code>, and compare <code>Last State</code> with <code>Limits</code>.</p>
+    </aside>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p><code>kubectl describe pod</code> is where you find what ECS shows as a <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/stopped-task-errors.html">stopped task's stopped reason</a> and its containers' exit codes. Pod events fill the role of <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-event-messages.html">service event messages</a>.</p>
+      <p>One habit to drop: in ECS a failed task is gone and you go looking for a stopped one. Here the Pod stays, keeps its name, and carries its own history.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="flow">A flow you can reuse</h2>
+    <p>The whole lab fits in one table. Start from what <code>kubectl get pods</code> shows.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>You see</th><th>First command</th><th>Look for</th></tr></thead>
+        <tbody>
+          <tr><td data-label="You see"><code>Pending</code>, no node</td><td data-label="First command"><code>describe pod</code></td><td data-label="Look for">The <code>FailedScheduling</code> event.</td></tr>
+          <tr><td data-label="You see"><code>ErrImagePull</code> or <code>ImagePullBackOff</code></td><td data-label="First command"><code>describe pod</code></td><td data-label="Look for">The <code>Failed</code> event's message: not found, or not allowed.</td></tr>
+          <tr><td data-label="You see"><code>CreateContainerConfigError</code></td><td data-label="First command"><code>describe pod</code></td><td data-label="Look for">A ConfigMap or Secret that doesn't exist, as in Lesson 3.</td></tr>
+          <tr><td data-label="You see"><code>CrashLoopBackOff</code> or <code>Error</code>, restarts climbing</td><td data-label="First command"><code>logs</code></td><td data-label="Look for">The app's last words. Then the exit code in <code>describe</code>.</td></tr>
+          <tr><td data-label="You see"><code>OOMKilled</code>, restarts climbing</td><td data-label="First command"><code>describe pod</code></td><td data-label="Look for"><code>Last State</code>, exit code 137, and <code>Limits</code>.</td></tr>
+          <tr><td data-label="You see"><code>Running</code> but <code>0/1</code> ready</td><td data-label="First command"><code>describe pod</code></td><td data-label="Look for">The <code>Unhealthy</code> event from the readiness probe, as in Lesson 4.</td></tr>
+          <tr><td data-label="You see">All Pods fine, Service doesn't answer</td><td data-label="First command"><code>get endpointslices</code></td><td data-label="Look for">No endpoints means a selector mismatch, as in Lesson 2.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Now do it from memory. Each round shows a symptom. Pick the command you'd run first.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="drill-title">
+      <p class="tool-frame__title">
+        <span id="drill-title">Symptom to first command</span>
+        <span class="tag" id="drill-count">Round 1 of 8</span>
+      </p>
+
+      <figure class="code-block" data-lang="text">
+        <header class="code-block__header">
+          <span class="code-block__lang">what you see</span>
+        </header>
+        <pre><code id="drill-symptom"></code></pre>
+      </figure>
+      <p id="drill-q"><strong>Which command do you run first?</strong></p>
+      <div class="btn-row" role="group" aria-labelledby="drill-q" id="drill-options"></div>
+      <p class="verdict" id="drill-verdict" role="status" aria-live="polite"></p>
+      <p class="tool-frame__status" id="drill-why"></p>
+      <div class="btn-row">
+        <button class="btn btn--primary" type="button" id="drill-next">Next symptom</button>
+        <button class="btn btn--ghost" type="button" id="drill-reset">Start over</button>
+      </div>
+      <div class="readout">
+        <span><strong id="drill-score">0</strong>right on the first try</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up the module</span>
+      <p>Module 1 is done with this namespace. Delete the four Pods, then the namespace itself. Deleting a namespace removes everything left inside it.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete -f breakfix/ --now
+kubectl delete namespace m1-lab</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod "crasher" deleted from m1-lab namespace
+pod "greedy" deleted from m1-lab namespace
+pod "hungry" deleted from m1-lab namespace
+pod "typo" deleted from m1-lab namespace
+namespace "m1-lab" deleted</code></pre>
+      <p class="code-block__note">Output of the two commands, in order.</p>
+    </figure>
+
+    <h2 id="interview">Module 1 interview questions</h2>
+    <p>Say each answer out loud, in under a minute, before you look anything up. The lesson in brackets is where to go if one doesn't come.</p>
+    <ol>
+      <li>What happens, step by step, when you run <code>kubectl apply</code> on a Deployment? (Lesson 1)</li>
+      <li>Why does deleting a Pod not stop an app, and what does? (Lesson 1)</li>
+      <li>What's the difference between a Pod, a ReplicaSet, and a Deployment? (Lessons 1 and 2)</li>
+      <li>How does a Service know which Pods to send traffic to? What happens to a Pod that isn't ready? (Lesson 2)</li>
+      <li>How does one Pod call a Service in another namespace? (Lesson 2)</li>
+      <li>Are Kubernetes Secrets encrypted? What protects them? (Lesson 3)</li>
+      <li>You changed a ConfigMap and the app didn't pick it up. Why? (Lesson 3)</li>
+      <li>What does a namespace isolate, and what doesn't it? (Lesson 3)</li>
+      <li>Liveness and readiness: what does each failure cause? (Lesson 4)</li>
+      <li>Requests and limits: who uses each, and what happens when a container goes over each limit? (Lesson 4)</li>
+      <li>A Pod is in <code>CrashLoopBackOff</code>. Walk me through what you do. (This lesson)</li>
+      <li>A Pod has been <code>Pending</code> for ten minutes. What are the likely causes and how do you find out? (This lesson)</li>
+    </ol>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. A container keeps restarting. Its last state shows <code>OOMKilled</code> with exit code 137, and its logs show no error. What happened?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>The app hit a bug and exited. The logs were lost.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>It used more memory than its limit, and the kernel killed it before it could log anything.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>The node ran out of CPU.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The process was killed from outside, so it never got to say why." data-wrong="Not quite. 137 is 128 plus 9. Who sends signal 9, and for what?"></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. A Pod is <code>Pending</code> with the event <code>0/3 nodes are available: 3 Insufficient cpu</code>. Which of these can fix it?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Deleting the Pod so it's rescheduled.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Raising the Pod's CPU limit.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Lowering the Pod's CPU request, or adding node capacity.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The scheduler fits requests into unrequested capacity. Change one side or the other." data-wrong="Not quite. Which number does the scheduler compare against the node?"></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. You add an environment variable to a bare Pod's manifest and <code>kubectl apply</code> says <code>Forbidden</code>. Why doesn't a Deployment have this problem?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Most of a Pod's spec can't change once it exists. A Deployment never edits Pods. It creates new ones from the changed template.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Deployments have more permissions than Pods.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>A Deployment patches each Pod's environment while it runs.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Replace, don't repair. It's the same idea as Lesson 1." data-wrong="Not quite. Think back to what a rolling update did to the Pod names."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"A Pod is in <code>CrashLoopBackOff</code>. Walk me through what you do." Answer in under a minute, without notes: what the status means, the first command, the second, and what would change your mind. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li><code>get</code> tells you the state, <code>describe</code> tells you what the cluster did, <code>logs</code> tells you what the app said.</li>
+      <li>Restarts climbing means the container runs and dies: start with <code>logs</code>, then the exit code.</li>
+      <li>Zero restarts and never ready means it never ran: skip <code>logs</code> and read events in <code>describe</code>.</li>
+      <li><code>CrashLoopBackOff</code> and <code>ImagePullBackOff</code> are waiting states. The cause is one line away.</li>
+      <li>Exit code 1 is the app's choice. Exit code 137 with <code>OOMKilled</code> is the kernel's.</li>
+      <li>You replace a broken Pod. A Deployment does that for you.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m1-l5" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (9)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/">Debug Pods</a>. The Kubernetes Authors, kubernetes.io. The order of questions, and why a Pod stays Pending.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/">Debug Running Pods</a>. The Kubernetes Authors, kubernetes.io. Logs, and logs from a previous container.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/">Pod Lifecycle</a>. The Kubernetes Authors, kubernetes.io. Restart backoff and CrashLoopBackOff.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. ImagePullBackOff and its retry delay.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Pods</a>. The Kubernetes Authors, kubernetes.io. Which fields of a Pod can be updated.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. The Kubernetes Authors, kubernetes.io. Memory limits and OOM kills.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/">Kubernetes Scheduler</a>. The Kubernetes Authors, kubernetes.io. How nodes are filtered by requests.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/stopped-task-errors.html">Viewing Amazon ECS stopped task errors</a>. Amazon Web Services, ECS Developer Guide. Stopped reasons.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-event-messages.html">Amazon ECS service event messages</a>. Amazon Web Services, ECS Developer Guide. Service events.</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-04-probes-and-resources.html">← Probes, requests, and limits</a>
+      <a class="btn" href="../module-02-manifests/lesson-01-score-tracker-images.html">Module 2 · Meet the score tracker and build its images →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+
+  var LOGS = "kubectl logs POD";
+  var PREV = "kubectl logs POD --previous";
+  var DESC = "kubectl describe pod POD";
+  var NODE = "kubectl describe node";
+  var ENDP = "kubectl get endpointslices";
+  var EXEC = "kubectl exec POD -- sh";
+
+  var ROUNDS = [
+    { lines: ["NAME     READY   STATUS             RESTARTS      AGE",
+              "worker   0/1     CrashLoopBackOff   5 (40s ago)   4m"],
+      options: [DESC, LOGS, NODE, EXEC], answer: LOGS,
+      why: "The container runs and dies, so the app has had a chance to say why. The exit code in describe comes second." },
+    { lines: ["NAME   READY   STATUS             RESTARTS   AGE",
+              "api    0/1     ImagePullBackOff   0          2m"],
+      options: [LOGS, PREV, DESC, EXEC], answer: DESC,
+      why: "No container has started, so there are no logs. The Failed event carries the registry's answer." },
+    { lines: ["NAME    READY   STATUS    RESTARTS   AGE   IP       NODE",
+              "batch   0/1     Pending   0          10m   <none>   <none>"],
+      options: [LOGS, DESC, EXEC, ENDP], answer: DESC,
+      why: "No node has it, so only the scheduler has anything to say. Read the FailedScheduling event, then compare with the node." },
+    { lines: ["NAME     READY   STATUS      RESTARTS      AGE",
+              "report   0/1     OOMKilled   3 (30s ago)   90s"],
+      options: [LOGS, DESC, NODE, ENDP], answer: DESC,
+      why: "It was killed from outside, so its logs just stop. Last State, exit code 137, and Limits are all in describe." },
+    { lines: ["NAME   READY   STATUS    RESTARTS   AGE",
+              "web    0/1     Running   0          5m"],
+      options: [PREV, NODE, DESC, EXEC], answer: DESC,
+      why: "Running but not ready, with no restarts, is a failing readiness probe. The Unhealthy event says what the probe got back." },
+    { lines: ["NAME   READY   STATUS    RESTARTS   AGE",
+              "web    1/1     Running   0          1h",
+              "$ wget -qO- http://web",
+              "wget: can't connect to remote host: Connection refused"],
+      options: [LOGS, DESC, ENDP, NODE], answer: ENDP,
+      why: "The Pod is healthy and the Service isn't answering, so check the link between them. No endpoints means the selector doesn't match." },
+    { lines: ["NAME   READY   STATUS                       RESTARTS   AGE",
+              "web    0/1     CreateContainerConfigError   0          30s"],
+      options: [LOGS, DESC, PREV, ENDP], answer: DESC,
+      why: "The kubelet couldn't build the container's config. The event names the ConfigMap or Secret that's missing." },
+    { lines: ["NAME   READY   STATUS    RESTARTS       AGE",
+              "api    1/1     Running   7 (3m ago)     2h"],
+      options: [LOGS, PREV, NODE, ENDP], answer: PREV,
+      why: "It's running right now, so plain logs shows the current, healthy run. The crash you want is one container back." }
+  ];
+
+  var at = 0, score = 0, answered = false, missed = false;
+  var optEl = el("drill-options"), frame = optEl.closest(".tool-frame");
+
+  function show(moveFocus) {
+    var r = ROUNDS[at];
+    answered = false; missed = false;
+    el("drill-count").textContent = "Round " + (at + 1) + " of " + ROUNDS.length;
+    el("drill-symptom").textContent = r.lines.join("\n");
+    optEl.textContent = "";
+    r.options.forEach(function (cmd) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn";
+      b.textContent = cmd;
+      b.setAttribute("aria-pressed", "false");
+      b.addEventListener("click", function () { choose(b, cmd); });
+      optEl.appendChild(b);
+    });
+    var v = el("drill-verdict");
+    v.textContent = "";
+    v.removeAttribute("data-state");
+    el("drill-why").textContent = "";
+    el("drill-next").textContent = at === ROUNDS.length - 1 ? "Finish" : "Next symptom";
+    el("drill-score").textContent = score;
+    if (moveFocus) optEl.firstChild.focus();
+  }
+
+  function choose(btn, cmd) {
+    var r = ROUNDS[at];
+    var right = cmd === r.answer;
+    Array.prototype.forEach.call(optEl.children, function (b) { b.setAttribute("aria-pressed", "false"); });
+    btn.setAttribute("aria-pressed", "true");
+    var v = el("drill-verdict");
+    v.setAttribute("data-state", right ? "ok" : "bad");
+    if (right) {
+      v.textContent = "✓ Right: " + cmd;
+      el("drill-why").textContent = r.why;
+      if (!answered && !missed) score++;
+      answered = true;
+    } else {
+      v.textContent = "✕ Not first: " + cmd + ". Try another.";
+      el("drill-why").textContent = "";
+      missed = true;
+    }
+    el("drill-score").textContent = score;
+  }
+
+  el("drill-next").addEventListener("click", function () {
+    if (at === ROUNDS.length - 1) {
+      var v = el("drill-verdict");
+      v.setAttribute("data-state", "ok");
+      v.textContent = "✓ Done: " + score + " of " + ROUNDS.length + " right on the first try.";
+      el("drill-why").textContent = "Start over to go again. The flow table above has every answer.";
+      return;
+    }
+    at++;
+    show(true);
+  });
+  el("drill-reset").addEventListener("click", function () { at = 0; score = 0; show(true); });
+
+  show(false);
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

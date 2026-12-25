@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A prod cluster from the same module · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 6 · Capstone: promotion</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 1</span>
+</nav>
+
+<p class="notice"><strong>What's been run:</strong> the Terraform module, the Makefile, and the whole staging environment were created, checked, and torn down on 2026-12-24. In a second test run the same day, staging and prod were created side by side from the files on this page, checked, and torn down. The prod output shown is from that run.</p>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 6 · Lesson 1</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--paid">Paid · two AWS environments</span>
+    </div>
+    <h1>A prod cluster from the same module</h1>
+    <p>You already wrote everything prod needs. This lesson calls the same Terraform module a second time, and spends most of its time on what's allowed to differ between two environments, and what isn't.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ This lesson costs money</span>
+      <p>It creates a second environment: an EKS cluster, an RDS database, a NAT gateway, and later a load balancer. One environment is about $0.30 an hour and $7 a day. With staging and prod both up, that's <strong>about $0.60 an hour and $14 a day</strong>.</p>
+      <p>Those figures are us-west-2 list prices on 2026-12-24, with the one <code>c6a.large</code> node per environment that the staging run used. More nodes cost more. Prod is created now and destroyed at the end of this module. <code>make down ENV=prod</code> removes it, and <code>make down ENV=staging</code> removes staging.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Module 5 left you with a staging cluster that a team could work in. If you tore staging down to save money, bring it back first with <code>make up ENV=staging</code> and <code>make deploy ENV=staging</code>. Promotion needs something to promote from.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Argue for separate staging and prod clusters, and say what that choice costs.</li>
+      <li>Create prod with <code>make up ENV=prod</code> from the module you already wrote.</li>
+      <li>Sort any setting into "same in both environments" or "differs", and say where each kind lives.</li>
+      <li>Keep two kubeconfig files apart so a command can't land on the wrong cluster.</li>
+      <li>Turn on the alert email in prod only.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#why">Two clusters, or two namespaces?</a></li>
+        <li><a href="#differs">What differs, and what must not</a></li>
+        <li><a href="#sorter">Sort the settings</a></li>
+        <li><a href="#write">Write the prod environment</a></li>
+        <li><a href="#email">The alert email, in prod only</a></li>
+        <li><a href="#up">Create prod</a></li>
+        <li><a href="#kubeconfigs">Two kubeconfigs, never mixed</a></li>
+        <li><a href="#keep">Keep it running, or stop for the day</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="why">Two clusters, or two namespaces?</h2>
+    <p>You could run staging and prod as two namespaces in one cluster. It's cheaper, and plenty of small teams do it. This course uses two clusters, and that's a choice with a price tag, so here are both sides.</p>
+    <p>A namespace scopes names, RBAC, and quotas. It doesn't scope everything. The Kubernetes docs note that <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">some objects aren't in any namespace</a>: Nodes, StorageClasses, and PersistentVolumes among them. Run <code>kubectl api-resources --namespaced=false</code> and you'll also find CustomResourceDefinitions and GatewayClasses in that list. The control plane and its version are shared by every namespace too.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>Concern</th><th>Two namespaces, one cluster</th><th>Two clusters</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="Concern"><strong>Blast radius</strong></td>
+            <td data-label="One cluster">A bad CRD, a broken GatewayClass, or a full node hits both environments at once.</td>
+            <td data-label="Two clusters">A mistake in staging stays in staging.</td>
+          </tr>
+          <tr>
+            <td data-label="Concern"><strong>Upgrade rehearsal</strong></td>
+            <td data-label="One cluster">One control plane, so the first place you test a Kubernetes upgrade is prod.</td>
+            <td data-label="Two clusters">Staging goes first. Prod follows once staging has run on the new version.</td>
+          </tr>
+          <tr>
+            <td data-label="Concern"><strong>IAM boundary</strong></td>
+            <td data-label="One cluster">One set of cluster access. Keeping people out of prod depends on getting every Role and RoleBinding right.</td>
+            <td data-label="Two clusters">Each cluster has its own access entries and its own IAM roles for Pods.</td>
+          </tr>
+          <tr>
+            <td data-label="Concern"><strong>Cost</strong></td>
+            <td data-label="One cluster">One control plane, one NAT gateway, shared nodes.</td>
+            <td data-label="Two clusters">Everything twice: about $0.60 an hour here against about $0.30.</td>
+          </tr>
+          <tr>
+            <td data-label="Concern"><strong>Work to run</strong></td>
+            <td data-label="One cluster">One cluster to upgrade and watch.</td>
+            <td data-label="Two clusters">Two of each, and a real risk of typing a command into the wrong one.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The upgrade row carries the most weight on EKS. You can <a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">update only one minor version at a time</a>, and the same page says a roll back to the previous version is only possible within 7 days of upgrading. A second cluster is where you find out what an upgrade breaks before prod does.</p>
+    <p>AWS's own guidance lands in the same place. Its EKS best practices guide calls Kubernetes <a href="https://docs.aws.amazon.com/eks/latest/best-practices/tenant-isolation.html">a single tenant orchestrator</a>, because one control plane is shared by everything in the cluster. It names separate clusters as the strong form of isolation, and it's plain that the cost is paying for each control plane and not sharing compute.</p>
+
+    <p class="pull-quote">Namespaces separate teams that trust each other. Clusters separate things that must not break each other.</p>
+
+    <p>A separate AWS account per environment is a stronger boundary again. This course keeps one account so the setup and the bill stay small. The module doesn't care which account it runs in, so that change is open to you later.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>Same decision, lower stakes. An <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">ECS cluster</a> is a logical grouping of services and tasks, so a cluster per environment is a naming choice more than an isolation one. There's no control plane version for you to upgrade in ECS, which removes the strongest reason on this page. The rehearsal argument is a Kubernetes argument.</p>
+    </aside>
+
+    <h2 id="differs">What differs, and what must not</h2>
+    <p>Here's the rule the rest of this module depends on.</p>
+    <ul>
+      <li><strong>Must be identical:</strong> the Terraform module, the chart templates, and the images. These are the things you tested.</li>
+      <li><strong>May differ:</strong> values. Inputs to the module, and values passed to the chart.</li>
+    </ul>
+    <p>If prod needs something staging doesn't have, you add a value and both environments get the same template with a different input. You never edit a template for one environment. The moment prod has its own copy of a template, staging stops telling you anything about prod.</p>
+    <p>You've seen this in the chart already. Helm keeps <a href="https://helm.sh/docs/chart_template_guide/values_files/">values apart from templates</a> so one chart can serve many installs. Terraform does the same job with <a href="https://developer.hashicorp.com/terraform/language/modules">modules and their input variables</a>.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="sort-title" id="sorter">
+      <p class="tool-frame__title">
+        <span id="sort-title">Sort the settings</span>
+        <span class="tag" id="sort-count">1 of 12</span>
+      </p>
+      <p>For this project, is the setting the same in staging and prod, or does it differ?</p>
+      <p class="objective" id="sort-item"></p>
+      <div class="btn-row">
+        <button class="btn" type="button" id="sort-same">Same in both</button>
+        <button class="btn" type="button" id="sort-diff">Differs per environment</button>
+        <button class="btn btn--primary" type="button" id="sort-next">Next setting</button>
+        <button class="btn btn--ghost" type="button" id="sort-reset">Start over</button>
+      </div>
+      <p class="verdict" id="sort-verdict" role="status" aria-live="polite"></p>
+      <p id="sort-why"></p>
+      <p class="tool-frame__status" id="sort-score"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Every answer in that drill comes from a file in your repo. If one surprised you, open the file it names before you go on.</p>
+
+    <hr class="divider">
+
+    <h2 id="write">Write the prod environment</h2>
+    <p>In Module 4 you wrote <code>project/infra/envs/staging/main.tf</code>. Prod is a copy of that file with four lines changed. Make the folder, copy the file, then make these edits by hand.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">mkdir -p infra/envs/prod
+cp infra/envs/staging/main.tf infra/envs/prod/main.tf
+cp infra/envs/staging/terraform.tfvars.example infra/envs/prod/terraform.tfvars.example
+# Only if you did Module 5, Lesson 2:
+cp infra/envs/staging/github.tf infra/envs/prod/github.tf</code></pre>
+    </figure>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">If you did Module 5, Lesson 2</span>
+      <p>Your staging <code>main.tf</code> passes <code>github_subject_prefix</code> to the module, and that variable is declared in <code>github.tf</code>. Copy that file too, or <code>terraform</code> stops on an undeclared variable. Leave the variable unset in prod's <code>terraform.tfvars</code> for now, which creates no deploy role. Lesson 3 comes back to it. The diff below is from the tested files, which don't have that line.</p>
+    </aside>
+
+    <p>This is the real difference between the two tested files, from <code>diff infra/envs/staging/main.tf infra/envs/prod/main.tf</code>.</p>
+
+    <figure class="code-block" data-lang="diff">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · diff of the two tested files</span>
+      </header>
+      <pre><code>7c7
+&lt;     key          = "staging/terraform.tfstate"
+---
+&gt;     key          = "prod/terraform.tfstate"
+25c25
+&lt;       Environment = "staging"
+---
+&gt;       Environment = "prod"
+46,47c46,47
+&lt;   environment = "staging"
+&lt;   vpc_cidr    = "10.10.0.0/16"
+---
+&gt;   environment = "prod"
+&gt;   vpc_cidr    = "10.20.0.0/16"</code></pre>
+    </figure>
+
+    <p>Four lines. Take them one at a time.</p>
+
+    <h3>The state key</h3>
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · infra/envs/prod/main.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">  backend "s3" {
+    key          = "prod/terraform.tfstate"
+    use_lockfile = true
+  }</code></pre>
+    </figure>
+    <p>Both environments keep state in the same bucket, under different keys. Each folder is its own root module with its own state, so a <code>terraform plan</code> in <code>envs/staging</code> can't even see prod's resources. <a href="https://developer.hashicorp.com/terraform/language/backend/s3"><code>use_lockfile</code></a> turns on state locking in S3, so two applies to the same environment can't run at once.</p>
+    <p>One folder with a variable would be less typing. This course uses two folders because two folders mean two states. The blast radius argument from the top of the page applies to Terraform as well.</p>
+
+    <h3>The tag</h3>
+    <p><code>Environment = "prod"</code> sits in the provider's default tags, so every resource Terraform creates carries it. It's how you tell prod's resources from staging's in the console and in a cost report.</p>
+
+    <h3>The module call</h3>
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · infra/envs/prod/main.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">module "cluster" {
+  source = "../../modules/cluster"
+
+  environment = "prod"
+  vpc_cidr    = "10.20.0.0/16"
+  alert_email = var.alert_email
+}</code></pre>
+    </figure>
+    <p><code>source</code> is the same path staging uses. That one line is what "from the same module" means. <code>environment</code> feeds every resource name, so prod's cluster is <code>scores-prod</code> and its Pod roles are <code>scores-prod-api</code> and <code>scores-prod-worker</code>.</p>
+    <p>The two VPCs don't have to use different ranges, because they aren't connected. Different ranges are still worth having. You can tell which environment an address belongs to at a glance, and you can peer the networks later without rebuilding one.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">If you get stuck</span>
+      <p>The tested file is <code>solutions/module-04-eks/infra/envs/prod/main.tf</code>. Compare yours with it using <code>diff</code>. Don't copy it over. The four edits are the lesson.</p>
+    </aside>
+
+    <h3>What you didn't have to write</h3>
+    <p>The IAM boundary came for free. The module creates the Pod roles from <code>environment</code>, and their policies name that environment's database secret and that environment's topic. Each <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html">Pod Identity association</a> is created in EKS for one named cluster. The module's associations for prod's roles name <code>scores-prod</code>, so a Pod in staging has no path to them.</p>
+    <p>The image repositories are the one thing both environments share on purpose. They live in <code>infra/bootstrap</code>, outside either environment, so staging and prod pull the very same image. The next lesson depends on it.</p>
+
+    <h2 id="email">The alert email, in prod only</h2>
+    <p>The worker publishes a message to an SNS topic when a team you follow finishes a game. In staging the topic has no subscribers, so nothing lands in an inbox while you test. Prod is where you want the email.</p>
+    <p>The module already handles both cases. This is the piece of <code>modules/cluster/alerts.tf</code> that decides.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · infra/modules/cluster/alerts.tf</span>
+      </header>
+      <pre><code class="language-hcl">resource "aws_sns_topic_subscription" "email" {
+  count = var.alert_email == null ? 0 : 1
+
+  topic_arn = aws_sns_topic.finals.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}</code></pre>
+    </figure>
+
+    <p>With no email set, the count is 0 and no subscription is created. So the difference between the environments is a value, and the template is untouched. Set the value for prod in a file Terraform reads on its own.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">cp infra/envs/prod/terraform.tfvars.example infra/envs/prod/terraform.tfvars
+# edit the file: alert_email = "your real address"
+git status --short infra/envs/prod/</code></pre>
+    </figure>
+
+    <p>Terraform loads a file named <a href="https://developer.hashicorp.com/terraform/language/values/variables"><code>terraform.tfvars</code></a> automatically. The repo's <code>.gitignore</code> excludes <code>*.tfvars</code>, so <code>git status</code> should list <code>main.tf</code> and the example file and not your address. If <code>terraform.tfvars</code> shows up, stop and fix the ignore rule before you commit anything.</p>
+    <p>One step is yours to do after the apply. SNS sends a confirmation message, and <a href="https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html">you must confirm the subscription</a> before the address receives anything. The same page says unconfirmed subscriptions are deleted after 48 hours.</p>
+
+    <h2 id="up">Create prod</h2>
+    <p>One Makefile serves both environments. <code>ENV</code> picks the folder, and everything else follows from it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/ · starts billing</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make up ENV=prod</code></pre>
+      <p class="code-block__note">In the course's test run, prod took 18 minutes 6 seconds and created 65 resources, while staging was being built at the same time. Staging alone took about 15 minutes.</p>
+    </figure>
+
+    <p>While it runs, read the <code>up</code> target in your Makefile again. With <code>ENV=prod</code> it does five things, in this order:</p>
+    <ol>
+      <li>Writes <code>infra/envs/prod/backend.hcl</code> from the bootstrap output, so prod's state goes to your bucket.</li>
+      <li>Runs <code>terraform init</code> and <code>terraform apply</code> in <code>infra/envs/prod</code>.</li>
+      <li>Writes a kubeconfig to <code>.generated/prod.kubeconfig</code>.</li>
+      <li>Runs <code>scripts/enable-gateway-api.sh</code> against the new cluster.</li>
+      <li>Applies <code>cluster-setup/</code> and waits for the GatewayClass to be accepted.</li>
+    </ol>
+
+    <p>What to expect, in words. The plan should match staging's, with <code>scores-prod</code> in the names, plus one <code>aws_sns_topic_subscription</code> because you set an email. The apply should end with Terraform's "Apply complete" line. The last line of the target is a <code>kubectl wait</code> on the GatewayClass, and it should report the condition as met.</p>
+
+    <aside class="callout callout--danger">
+      <span class="callout__label">If it fails partway</span>
+      <p>Read the error, fix the cause, and run <code>make up ENV=prod</code> again. Terraform picks up from its state, and the script that enables the Gateway API does nothing if the setting is already on. Don't delete things in the console to "start clean". That leaves state pointing at resources that are gone.</p>
+    </aside>
+
+    <h2 id="kubeconfigs">Two kubeconfigs, never mixed</h2>
+    <p>You now have two clusters with the same namespace, the same release name, and the same object names. The only thing that tells them apart is which cluster your command goes to. The Makefile handles that with a kubeconfig per environment.</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile</span>
+      </header>
+      <pre><code># A kubeconfig per environment, so nothing here can touch another cluster.
+export KUBECONFIG := $(OUT)/$(ENV).kubeconfig</code></pre>
+    </figure>
+
+    <p>kubectl reads the file named by <a href="https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/">the <code>KUBECONFIG</code> environment variable</a>, or by its <code>--kubeconfig</code> flag. Each environment's file holds exactly one cluster. So inside <code>make</code>, a prod target can only reach prod. There's no "current context" to forget to switch.</p>
+    <p>That export only exists inside <code>make</code>. In your own shell you have to say which file you mean, every time. Define four short functions and use nothing else for the rest of this module.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/, in every new terminal</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">GEN="$PWD/.generated"
+kstg()  { kubectl --kubeconfig "$GEN/staging.kubeconfig" "$@"; }
+kprod() { kubectl --kubeconfig "$GEN/prod.kubeconfig" "$@"; }
+hstg()  { helm --kubeconfig "$GEN/staging.kubeconfig" "$@"; }
+hprod() { helm --kubeconfig "$GEN/prod.kubeconfig" "$@"; }</code></pre>
+    </figure>
+
+    <p>Now check each file holds what its name says.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kstg config get-contexts
+kprod config get-contexts
+kprod get namespaces
+kprod get gatewayclass</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>staging
+prod
+default kube-node-lease kube-public kube-system
+NAME           CONTROLLER                      ACCEPTED   AGE
+eks-auto-alb   eks.amazonaws.com/gateway-alb   True       54s</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24, shortened: the context lists are shown as names only, and the namespace list on one line. Each kubeconfig holds exactly one context. Prod has no <code>scores</code> namespace yet.</p>
+    </figure>
+
+    <p>What to expect. Each <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/kubectl_config_get-contexts/"><code>config get-contexts</code></a> lists a single context, named <code>staging</code> in one file and <code>prod</code> in the other. The name comes from <code>--alias $(ENV)</code> in the Makefile's <code>kubeconfig</code> target. Prod has no <code>scores</code> namespace yet, because nothing is deployed. The GatewayClass <code>eks-auto-alb</code> should show as accepted.</p>
+    <p>Run <code>kprod get nodes</code> and you may see none at all. That's normal on <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">EKS Auto Mode</a>, which starts nodes when there are Pods that need them. On staging, the first node appeared about a minute after the first Pods were created.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Three ways people mix them up</span>
+      <ul>
+        <li><strong>Merging both into <code>~/.kube/config</code>.</strong> Then a plain <code>kubectl</code> goes wherever the current context points, and you find out afterwards. Keep the files apart.</li>
+        <li><strong>Exporting <code>KUBECONFIG</code> in a shell and forgetting.</strong> A terminal you opened an hour ago for prod is still pointed at prod. The functions above name the cluster on every line you type.</li>
+        <li><strong>Reading the name instead of checking.</strong> Before anything that changes prod, run <code>kprod config current-context</code> and read the answer.</li>
+      </ul>
+    </aside>
+
+    <h2 id="keep">Keep it running, or stop for the day</h2>
+    <p>The next two lessons need both environments. If you're carrying straight on, leave them up and note the time you started.</p>
+    <p>If you're stopping here for more than a few hours, take prod down. It holds nothing yet, and bringing it back is one command and about a quarter of an hour.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/ · stops billing for prod</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make down ENV=prod</code></pre>
+      <p class="code-block__note">On staging this target took 4 minutes 34 seconds and destroyed 65 resources.</p>
+    </figure>
+
+    <p>Staging costs about $7 a day on its own. If you won't be back within a day or two, take it down as well with <code>make down ENV=staging</code>. Lesson 2 opens by telling you what has to be up.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="c">
+        <legend>1. Why does this course put prod in its own cluster when a namespace would be cheaper?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>Namespaces can't have their own RBAC rules.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Helm can't install the same chart twice in one cluster.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Cluster-wide objects and the control plane version are shared by every namespace, so one cluster can't rehearse an upgrade or contain a cluster-level mistake.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. And you named the cost if you added: everything is paid for twice." data-wrong="Not quite. Namespaces do scope RBAC, and Module 3 ran two releases of this chart side by side. Look at the table again."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. Prod needs an email subscription that staging doesn't have. Where does that difference belong?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>In a value: <code>alert_email</code> is set for prod and left null for staging, and the module is the same for both.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>In a second copy of the module, kept for prod.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>In the AWS console, added by hand after the apply.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Values differ. Templates and modules don't." data-wrong="Not quite. Both of those make prod something staging never tested. Re-read the rule under 'What differs'."></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>3. You open a new terminal and type <code>kubectl get pods -n scores</code>. Which cluster answers?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Prod, because it was created last.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Neither of these two, unless you've merged them into your default kubeconfig. The Makefile's <code>KUBECONFIG</code> only exists inside <code>make</code>.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Staging, because <code>ENV</code> defaults to staging.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Plain kubectl reads your default file. That's why you use kstg and kprod." data-wrong="Not quite. ENV is a Makefile variable. Your shell doesn't know about it."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Why do you run staging and prod as separate clusters? What does it cost you?" Answer in under a minute, without notes, and give both halves. If you're working with your tutor, give your answer there and ask for the case for one cluster.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Separate clusters buy a smaller blast radius, a place to rehearse upgrades, and an IAM boundary. They cost double.</li>
+      <li>Prod is the same module called again. Four lines differ: state key, tag, environment name, and network range.</li>
+      <li>Modules, templates, and images are identical across environments. Only values differ.</li>
+      <li>The alert email is a value: set for prod, null for staging. You confirm the subscription by hand.</li>
+      <li>One kubeconfig file per environment, and a named function for each. Never a shared current context.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m6-l1" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (11)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>. The Kubernetes Authors, kubernetes.io. What a namespace scopes, and which objects aren't in one.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/best-practices/tenant-isolation.html">Tenant isolation</a>. Amazon Web Services, EKS Best Practices Guide. Shared control plane, and separate clusters as hard isolation with its costs.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html">Update existing cluster to new Kubernetes version</a>. Amazon Web Services, EKS User Guide. One minor version at a time, and the 7-day roll back window.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. Amazon Web Services, EKS User Guide. Nodes started for Pods that need them.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html">Assign an IAM role to a Kubernetes service account</a>. Amazon Web Services, EKS User Guide. Pod Identity associations.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/modules">Modules</a>. HashiCorp, Terraform documentation. Calling one module with different inputs.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend type: s3</a>. HashiCorp, Terraform documentation. State keys and <code>use_lockfile</code>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/values/variables">Input variables</a>. HashiCorp, Terraform documentation. How <code>terraform.tfvars</code> is loaded.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/values_files/">Values files</a>. Helm Authors, helm.sh. Values kept apart from templates.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/">Organizing cluster access using kubeconfig files</a>. The Kubernetes Authors, kubernetes.io. The <code>KUBECONFIG</code> variable and the <code>--kubeconfig</code> flag.</li>
+        <li><a href="https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html">Setting up an Amazon SNS email subscription</a>. Amazon Web Services, SNS Developer Guide. Confirming a subscription.</li>
+      </ul>
+      <p>Also linked: <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">Amazon ECS clusters</a> (docs.aws.amazon.com) and <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/kubectl_config_get-contexts/">kubectl config get-contexts</a> (kubernetes.io). Timings and resource counts are from the course's own staging run on 2026-12-24. Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-05-team-ready/lesson-05-upgrades-break-and-fix.html">← Upgrades, and break and fix</a>
+      <a class="btn" href="lesson-02-promote-by-hand.html">Promote by hand: same digest, same chart →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  /* Each item: setting, true when it differs per environment, why, and the file that proves it. */
+  var ITEMS = [
+    ["The chart templates in chart/score-tracker/templates/", false,
+      "Same. Both environments install the one chart. A template edited for prod alone would be a template staging never ran."],
+    ["The VPC address range", true,
+      "Differs. Staging is 10.10.0.0/16 and prod is 10.20.0.0/16, passed as vpc_cidr in each envs/<name>/main.tf."],
+    ["The image digests the Pods run", false,
+      "Same. That's what promotion means, and the next lesson is about proving it."],
+    ["The Terraform state key", true,
+      "Differs. staging/terraform.tfstate and prod/terraform.tfstate, in the same bucket. Two states, so a plan in one can't touch the other."],
+    ["The Terraform module source", false,
+      "Same. Both call ../../modules/cluster. Only the inputs change."],
+    ["The database host and its secret", true,
+      "Differs. Each environment has its own RDS instance. The values reach the chart from Terraform outputs when you run make deploy."],
+    ["The ECR repositories", false,
+      "Same, on purpose. They're created once in infra/bootstrap so both clusters pull the identical image."],
+    ["The alert email subscription", true,
+      "Differs. alert_email is set in prod's terraform.tfvars and left null in staging, so only prod's topic has a subscriber."],
+    ["The namespace and Helm release name", false,
+      "Same. Both are 'scores' in each cluster. The cluster is the boundary, so the names don't need an environment in them."],
+    ["The kubeconfig file", true,
+      "Differs. .generated/staging.kubeconfig and .generated/prod.kubeconfig, one cluster in each."],
+    ["The Kubernetes version", false,
+      "Same. Both take the module's default. The one planned exception is an upgrade rehearsal, when staging goes first for a short time."],
+    ["The SNS topic the worker publishes to", true,
+      "Differs. Each environment has its own topic, and each worker role may publish only to its own."]
+  ];
+
+  var el = function (id) { return document.getElementById(id); };
+  var at, right, answered;
+
+  /* The theme styles aria-disabled, so a button that can't be used looks it. */
+  function off(btn, isOff) {
+    btn.disabled = isOff;
+    btn.setAttribute("aria-disabled", isOff ? "true" : "false");
+  }
+
+  function show() {
+    var done = at >= ITEMS.length;
+    el("sort-count").textContent = done ? "Done" : (at + 1) + " of " + ITEMS.length;
+    el("sort-item").textContent = done ? "That's all twelve." : ITEMS[at][0];
+    off(el("sort-same"), done || answered);
+    off(el("sort-diff"), done || answered);
+    off(el("sort-next"), done || !answered);
+    el("sort-next").textContent = at === ITEMS.length - 1 ? "Finish" : "Next setting";
+    if (!answered) {
+      el("sort-verdict").textContent = "";
+      el("sort-verdict").removeAttribute("data-state");
+      el("sort-why").textContent = done ? "Anything you missed is worth a second look in the file it names." : "";
+    }
+    el("sort-score").textContent = "Right so far: " + right + " of " + (done ? ITEMS.length : at + (answered ? 1 : 0));
+  }
+
+  function answer(differs) {
+    if (answered || at >= ITEMS.length) return;
+    var ok = ITEMS[at][1] === differs;
+    if (ok) right++;
+    answered = true;
+    el("sort-verdict").setAttribute("data-state", ok ? "ok" : "bad");
+    el("sort-verdict").textContent = ok ? "✓ Right." : "✕ Not this one.";
+    el("sort-why").textContent = ITEMS[at][2];
+    show();
+    el("sort-next").focus();
+  }
+
+  function next() {
+    at++;
+    answered = false;
+    show();
+    if (at < ITEMS.length) el("sort-same").focus(); else el("sort-reset").focus();
+  }
+
+  function reset() {
+    at = 0; right = 0; answered = false;
+    show();
+  }
+
+  el("sort-same").addEventListener("click", function () { answer(false); });
+  el("sort-diff").addEventListener("click", function () { answer(true); });
+  el("sort-next").addEventListener("click", next);
+  el("sort-reset").addEventListener("click", function () { reset(); el("sort-same").focus(); });
+  reset();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

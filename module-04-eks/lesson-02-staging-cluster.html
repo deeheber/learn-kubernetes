@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The staging cluster with EKS Auto Mode · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 4 · EKS with Terraform</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 2</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 4 · Lesson 2</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--paid">$ Costs money in AWS</span>
+    </div>
+    <h1>The staging cluster with EKS Auto Mode</h1>
+    <p>A network, a control plane, and node pools that start empty. You'll write a Terraform module for all three, apply it, and learn what AWS now runs for you and what's still yours.</p>
+  </header>
+
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">$ This lesson costs money</span>
+      <p><strong>Creates:</strong> a VPC with one NAT gateway, an EKS cluster with Auto Mode, a few IAM roles, and a CloudWatch log group, all in us-west-2. The control plane and the NAT gateway bill by the hour from the moment they exist, whether or not anything runs on them.</p>
+      <p><strong>Costs:</strong> about $0.30 an hour, or $7 a day, for one full environment at us-west-2 list prices on 2026-12-24. That figure includes the one <code>c6a.large</code> node seen in the test run. It rises with more nodes.</p>
+      <p><strong>To stop paying:</strong> <code>make down ENV=staging</code>. The last step of this lesson walks you through it.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 1 gave you a state bucket, two ECR repositories, and the start of <code>project/Makefile</code>. There's no cluster yet. This lesson writes the first half of the <code>cluster</code> module and applies it to staging.</p>
+    </aside>
+
+    <p class="notice"><strong>How this was tested:</strong> two ways, both on 2026-12-24. First the finished module was created in one go with <code>make up</code>: 65 resources in 14 minutes 59 seconds. Later the files were rebuilt from the code blocks on these pages and applied in stages, one lesson at a time, as you'll do it: 54 resources in this lesson, 4 in Lesson 4, and 7 in Lesson 5, which is the same 65. Timings quoted here come from the first run, so your stage-by-stage numbers will differ a little.</p>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Explain what EKS Auto Mode runs for you, and what a team without it has to install.</li>
+      <li>Justify three cost and safety choices: one NAT gateway, no customer KMS key, 7-day log retention.</li>
+      <li>Say why the subnets carry <code>kubernetes.io/role</code> tags.</li>
+      <li>Compare Auto Mode, managed node groups, and Fargate without overselling any of them.</li>
+      <li>Create the staging network and cluster with <code>terraform apply</code>, and remove them with <code>make down</code>.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#shape">The shape of one environment</a></li>
+        <li><a href="#module">Start the module</a></li>
+        <li><a href="#network">The network</a></li>
+        <li><a href="#cluster">The cluster</a></li>
+        <li><a href="#who">Who runs what</a></li>
+        <li><a href="#compare">Auto Mode, node groups, Fargate</a></li>
+        <li><a href="#env">The staging folder</a></li>
+        <li><a href="#apply">Apply it</a></li>
+        <li><a href="#keep">Tear down now or keep it running</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="shape">The shape of one environment</h2>
+    <p>One call to the <code>cluster</code> module makes everything staging needs. This lesson builds the first two links. The database and the IAM roles for Pods come in Lessons 4 and 5.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>VPC</strong> Three zones, private and public subnets, one NAT gateway.<span class="chain__owns">this lesson</span></li>
+        <li><strong>EKS cluster</strong> The Kubernetes API, run by AWS, with Auto Mode on.<span class="chain__owns">this lesson</span></li>
+        <li><strong>RDS Postgres</strong> In the private subnets, reachable only from the cluster.<span class="chain__owns">Lesson 4</span></li>
+        <li><strong>Roles for Pods</strong> One IAM role per workload, and an SNS topic.<span class="chain__owns">Lesson 5</span></li>
+      </ol>
+      <figcaption class="figure__caption">Nodes aren't in the picture on purpose. With Auto Mode there are none until a Pod needs one.</figcaption>
+    </figure>
+
+    <h2 id="module">Start the module</h2>
+    <p>Create the folder <code>project/infra/modules/cluster/</code>. A module is just a folder of <code>.tf</code> files. Terraform reads every file in it, so the file names are for people.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/versions.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">terraform {
+  required_version = "&gt;= 1.11"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}</code></pre>
+    </figure>
+
+    <p>The module says which provider it needs. It doesn't configure one. The Region and credentials come from whoever calls the module, which is how the same code can serve two environments.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/variables.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">variable "environment" {
+  description = "Environment name, such as staging or prod. Used in every resource name."
+  type        = string
+}
+
+variable "kubernetes_version" {
+  description = "Kubernetes minor version for the cluster."
+  type        = string
+  default     = "1.37"
+}
+
+variable "vpc_cidr" {
+  description = "Address range for this environment's VPC."
+  type        = string
+  default     = "10.0.0.0/16"
+}
+
+variable "app_namespace" {
+  description = "Kubernetes namespace the score tracker runs in."
+  type        = string
+  default     = "scores"
+}</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/variables.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">variable "release_name" {
+  description = "Helm release name. The chart names its ServiceAccounts &lt;release&gt;-api and &lt;release&gt;-worker."
+  type        = string
+  default     = "scores"
+}
+
+variable "alert_email" {
+  description = "Email address for final-score alerts. Null creates the topic with no subscription."
+  type        = string
+  default     = null
+}
+
+variable "db_instance_class" {
+  description = "RDS instance size."
+  type        = string
+  default     = "db.t4g.micro"
+}</code></pre>
+    </figure>
+
+    <p>Only <code>environment</code> has no default, so it's the one thing every caller must say. A few of these variables aren't used until later lessons. Writing them now saves reopening the file.</p>
+
+    <h2 id="network">The network</h2>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/network.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+locals {
+  name = "scores-${var.environment}"
+  azs  = slice(data.aws_availability_zones.available.names, 0, 3)
+}</code></pre>
+    </figure>
+
+    <p><code>local.name</code> is <code>scores-staging</code> for staging. Every resource in the module is named from it.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/network.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">module "vpc" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = "~&gt; 6.9"
+
+  name = local.name
+  cidr = var.vpc_cidr
+  azs  = local.azs
+
+  private_subnets = [for i in range(3) : cidrsubnet(var.vpc_cidr, 4, i)]
+  public_subnets  = [for i in range(3) : cidrsubnet(var.vpc_cidr, 8, 48 + i)]
+
+  # One NAT gateway keeps the cost down. A production network would have one per zone.
+  enable_nat_gateway = true
+  single_nat_gateway = true
+
+  # These tags are how the load balancer controller finds subnets to use.
+  public_subnet_tags  = { "kubernetes.io/role/elb" = 1 }
+  private_subnet_tags = { "kubernetes.io/role/internal-elb" = 1 }
+}</code></pre>
+    </figure>
+
+    <p>This uses the community <a href="https://github.com/terraform-aws-modules/terraform-aws-vpc">terraform-aws-modules VPC module</a>, pinned to a version range. It's the Terraform cousin of the CDK <code>Vpc</code> construct: you describe the layout and it creates the subnets, route tables, and gateways.</p>
+    <ul>
+      <li><strong>Three zones.</strong> <code>slice(..., 0, 3)</code> takes the first three Availability Zones in whichever Region the provider points at.</li>
+      <li><strong>Address math.</strong> <a href="https://developer.hashicorp.com/terraform/language/functions/cidrsubnet"><code>cidrsubnet</code></a> carves the VPC range up. For staging's <code>10.10.0.0/16</code> the private subnets are <code>10.10.0.0/20</code>, <code>10.10.16.0/20</code>, and <code>10.10.32.0/20</code>. The public ones are <code>10.10.48.0/24</code> to <code>10.10.50.0/24</code>.</li>
+      <li><strong>Private subnets are large on purpose.</strong> AWS <a href="https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html">recommends private subnets for nodes</a>, and says the subnets need enough free addresses for all of your nodes and Kubernetes resources.</li>
+    </ul>
+
+    <h3>One NAT gateway</h3>
+    <p>Nodes sit in private subnets and reach the internet through a NAT gateway, for pulling images and calling the score feed. <code>single_nat_gateway = true</code> creates one gateway for all three zones.</p>
+    <p>That's a cost choice, and it has a price in resilience. AWS says that when zones share a NAT gateway and <a href="https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html">its zone goes down, resources in the other zones lose internet access</a>. A production network would run one per zone. For a course environment that you tear down daily, one is the right call.</p>
+
+    <h3>Subnet role tags</h3>
+    <p>The last two lines tag every public subnet with <code>kubernetes.io/role/elb</code> and every private one with <code>kubernetes.io/role/internal-elb</code>. In Lesson 6 a Gateway will ask AWS for a load balancer, and nothing in that Gateway names a subnet.</p>
+    <p>The tags are how AWS picks the subnets. EKS Auto Mode <a href="https://docs.aws.amazon.com/eks/latest/userguide/tag-subnets-auto.html">requires these tags on subnets used for load balancing</a>: public subnets for internet-facing load balancers, private ones for internal. Forget them and the load balancer never appears. It's a classic first-week EKS problem.</p>
+
+    <h2 id="cluster">The cluster</h2>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/cluster.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">module "eks" {
+  source  = "terraform-aws-modules/eks/aws"
+  version = "~&gt; 21.31"
+
+  name               = local.name
+  kubernetes_version = var.kubernetes_version
+
+  endpoint_public_access = true
+
+  # Whoever runs terraform apply becomes a cluster admin through an access entry.
+  enable_cluster_creator_admin_permissions = true
+
+  # EKS Auto Mode: AWS runs the nodes, storage driver, load balancing, and Pod Identity agent.
+  compute_config = {
+    enabled    = true
+    node_pools = ["general-purpose", "system"]
+  }</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/cluster.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">  # Kubernetes Secrets are already encrypted at rest with an AWS-owned key.
+  # A key of your own adds a monthly charge and takes at least 7 days to delete,
+  # so this course leaves it out.
+  encryption_config = null
+
+  cloudwatch_log_group_retention_in_days = 7
+
+  vpc_id     = module.vpc.vpc_id
+  subnet_ids = module.vpc.private_subnets
+}</code></pre>
+    </figure>
+
+    <p>It's a short file, and most of its lines are decisions. The <a href="https://github.com/terraform-aws-modules/terraform-aws-eks">terraform-aws-modules EKS module</a> does the wiring. Take the decisions one at a time.</p>
+
+    <h3>endpoint_public_access</h3>
+    <p>The Kubernetes API endpoint is reachable from the internet, so <code>kubectl</code> works from your laptop. Public doesn't mean open. AWS secures the endpoint with <a href="https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html">IAM and Kubernetes RBAC</a>. Teams with a VPN or a private network often turn public access off.</p>
+
+    <h3>enable_cluster_creator_admin_permissions</h3>
+    <p>Whoever runs <code>terraform apply</code> becomes a cluster admin. Without this line you could create a cluster and then be refused by it. Lesson 3 looks at the mechanism, called an access entry.</p>
+
+    <h3>compute_config: Auto Mode</h3>
+    <p><code>enabled = true</code> turns on <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">EKS Auto Mode</a>. AWS then manages compute autoscaling, Pod and Service networking, load balancing, cluster DNS, and block storage as part of the cluster, where other clusters install them as add-ons.</p>
+    <p>The two names are AWS's <a href="https://docs.aws.amazon.com/eks/latest/userguide/set-builtin-node-pools.html">built-in node pools</a>. <code>system</code> is for cluster add-ons. <code>general-purpose</code> is for your workloads. It launches on-demand instances from the C, M, and R families, and it uses only the amd64 architecture. Remember that last part in Lesson 3.</p>
+
+    <h3>encryption_config = null</h3>
+    <p>This looks like a security shortcut, but the data is still encrypted. EKS already provides <a href="https://docs.aws.amazon.com/eks/latest/userguide/envelope-encryption.html">envelope encryption for all Kubernetes API data</a>, Secrets included, using an AWS owned key. You can bring your own KMS key as an option.</p>
+    <p>A customer managed key has a <a href="https://aws.amazon.com/kms/pricing/">cost of its own</a>, and it can't be deleted on the spot: KMS requires a <a href="https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html">waiting period of 7 to 30 days</a>. In an environment you destroy every day, each rebuild would leave another key waiting out its week. So this course leaves it out. A team with audit requirements on key usage would add it.</p>
+
+    <h3>Log retention</h3>
+    <p>The module sends <a href="https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html">control plane logs</a> to a CloudWatch log group. In the test run that group was <code>/aws/eks/scores-staging/cluster</code>. Seven days of retention is enough to debug yesterday, and it stops the group growing without limit.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">The version line matters for the bill</span>
+      <p><code>kubernetes_version</code> defaults to 1.37 in <code>variables.tf</code>. EKS charges <a href="https://aws.amazon.com/eks/pricing/">$0.10 per cluster per hour on standard support and $0.60 on extended support</a>, at the prices listed on 2026-12-24. A cluster left on an old version gets six times the control plane fee. Module 5 covers upgrades.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="who">Who runs what</h2>
+    <p>"Managed Kubernetes" means different things on different clusters. Pick a piece to see who runs it on this cluster, and who runs it on a cluster with ordinary managed node groups.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="who-title" data-pick>
+      <p class="tool-frame__title">
+        <span id="who-title">Who runs it?</span>
+        <span class="tag">Select a piece</span>
+      </p>
+      <div class="btn-row" role="group" aria-label="Cluster pieces">
+        <button class="btn" type="button" data-key="cp">Control plane</button>
+        <button class="btn" type="button" data-key="nodes">Nodes</button>
+        <button class="btn" type="button" data-key="scale">Node scaling</button>
+        <button class="btn" type="button" data-key="storage">Storage driver</button>
+        <button class="btn" type="button" data-key="lb">Load balancing</button>
+        <button class="btn" type="button" data-key="podid">Pod Identity agent</button>
+        <button class="btn" type="button" data-key="app">Your workloads</button>
+      </div>
+      <div aria-live="polite">
+        <div class="card" data-panel="cp">
+          <p><strong>With Auto Mode:</strong> AWS.</p>
+          <p><strong>With managed node groups:</strong> AWS. The API server and etcd are the part of EKS that has always been managed.</p>
+          <p><strong>Still yours:</strong> choosing the Kubernetes version and upgrading before standard support ends.</p>
+        </div>
+        <div class="card" data-panel="nodes">
+          <p><strong>With Auto Mode:</strong> AWS. Nodes are locked-down EC2 instances with no SSH or SSM access, and each one is <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">replaced after at most 21 days</a>.</p>
+          <p><strong>With managed node groups:</strong> shared. EKS <a href="https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html">provisions the instances in an Auto Scaling group</a> in your account. You pick instance types and sizes, and you start the updates.</p>
+          <p><strong>Still yours:</strong> Pod disruption budgets, so node replacement doesn't take your app down.</p>
+        </div>
+        <div class="card" data-panel="scale">
+          <p><strong>With Auto Mode:</strong> AWS. It watches for Pods that can't be scheduled and launches nodes for them, then removes nodes when they empty out.</p>
+          <p><strong>With managed node groups:</strong> you. A team installs and runs a <a href="https://docs.aws.amazon.com/eks/latest/userguide/autoscaling.html">node autoscaler</a> such as Karpenter or Cluster Autoscaler.</p>
+          <p><strong>Still yours:</strong> honest resource requests on your Pods. Scaling decisions are made from them.</p>
+        </div>
+        <div class="card" data-panel="storage">
+          <p><strong>With Auto Mode:</strong> AWS. Block storage on EBS is built in.</p>
+          <p><strong>With managed node groups:</strong> you install the <a href="https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html">Amazon EBS CSI driver</a> as an add-on and give it an IAM role.</p>
+          <p><strong>Still yours:</strong> a StorageClass. Lesson 4 explains this without building it.</p>
+        </div>
+        <div class="card" data-panel="lb">
+          <p><strong>With Auto Mode:</strong> AWS. It provisions load balancers for Services, Ingresses, and Gateways.</p>
+          <p><strong>With managed node groups:</strong> you install the <a href="https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html">AWS Load Balancer Controller</a> with Helm and give it an IAM role.</p>
+          <p><strong>Still yours:</strong> the subnet tags, and the Gateway or Ingress objects themselves.</p>
+        </div>
+        <div class="card" data-panel="podid">
+          <p><strong>With Auto Mode:</strong> AWS. The agent is <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-agent-setup.html">built in</a>.</p>
+          <p><strong>With managed node groups:</strong> you add the EKS Pod Identity Agent add-on once per cluster.</p>
+          <p><strong>Still yours:</strong> the IAM roles and which ServiceAccount gets which role. That's Lesson 5.</p>
+        </div>
+        <div class="card" data-panel="app">
+          <p><strong>With Auto Mode:</strong> you.</p>
+          <p><strong>With managed node groups:</strong> you.</p>
+          <p><strong>Still yours:</strong> Deployments, probes, requests and limits, the chart, and the images. Nothing in Modules 1 to 3 changes because AWS is underneath.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <h2 id="compare">Auto Mode, node groups, Fargate</h2>
+    <p>This course uses Auto Mode because it leaves the fewest moving parts between you and the fundamentals. Most clusters you'll meet at work were built before it existed, so they use one of the other two. Here's a fair comparison.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>Question</th><th>Auto Mode</th><th>Managed node groups</th><th>Fargate</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="Question">Who decides instance types and count?</td>
+            <td data-label="Auto Mode">AWS, from what your Pods request, within node pool rules</td>
+            <td data-label="Managed node groups">You, per node group</td>
+            <td data-label="Fargate">Nobody. Each Pod gets right-sized capacity</td>
+          </tr>
+          <tr>
+            <td data-label="Question">What do you install for storage, load balancing, scaling?</td>
+            <td data-label="Auto Mode">Nothing. They're part of the cluster</td>
+            <td data-label="Managed node groups">Add-ons and controllers, each with an IAM role</td>
+            <td data-label="Fargate">A load balancer controller. EBS volumes can't be mounted</td>
+          </tr>
+          <tr>
+            <td data-label="Question">What can't you do?</td>
+            <td data-label="Auto Mode">Log in to a node, or edit the built-in node pools</td>
+            <td data-label="Managed node groups">Little. You own the node configuration</td>
+            <td data-label="Fargate">Run DaemonSets</td>
+          </tr>
+          <tr>
+            <td data-label="Question">What does it cost on top of the control plane?</td>
+            <td data-label="Auto Mode">EC2 price plus an Auto Mode fee per instance</td>
+            <td data-label="Managed node groups">EC2 price</td>
+            <td data-label="Fargate"><a href="https://aws.amazon.com/fargate/pricing/">Per Pod</a>, by vCPU and memory</td>
+          </tr>
+          <tr>
+            <td data-label="Question">When you'll meet it</td>
+            <td data-label="Auto Mode">Newer clusters, small platform teams</td>
+            <td data-label="Managed node groups">Most existing clusters</td>
+            <td data-label="Fargate">Teams that wanted no nodes at all</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The facts in that table come from the AWS pages on <a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Auto Mode</a>, <a href="https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html">managed node groups</a>, <a href="https://docs.aws.amazon.com/eks/latest/userguide/fargate.html">Fargate</a>, the <a href="https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html">EBS CSI driver</a>, and <a href="https://aws.amazon.com/eks/pricing/">EKS pricing</a>. The last row is this course's opinion.</p>
+    <p>Auto Mode costs a fee and takes away node access. In return a small team doesn't run an autoscaler, a storage driver, and a load balancer controller. If your next job has managed node groups, everything in this course still applies. You'd just also own those add-ons.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>An <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">ECS cluster with capacity providers</a> maps to the EKS control plane with node pools. The cluster is where work is scheduled. The capacity provider or node pool decides what it runs on.</p>
+      <p>One difference shows up on the bill. ECS has <a href="https://aws.amazon.com/ecs/pricing/">no additional charge for orchestration</a>, so an empty ECS cluster costs nothing. An EKS cluster has a <a href="https://aws.amazon.com/eks/pricing/">per-cluster hourly fee</a> even with no Pods on it. That's why this course tears down.</p>
+    </aside>
+
+    <h2 id="env">The staging folder</h2>
+    <p>Now the caller. Create <code>project/infra/envs/staging/main.tf</code>. Start with the <code>terraform</code> block you saw at the end of Lesson 1 (the one with <code>backend "s3"</code>), then add the provider and two variables.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/envs/staging/main.tf (after the terraform block)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">provider "aws" {
+  region = var.region
+
+  default_tags {
+    tags = {
+      Project     = "learn-kubernetes"
+      Environment = "staging"
+      ManagedBy   = "terraform"
+    }
+  }
+}
+
+variable "region" {
+  description = "AWS Region for this environment."
+  type        = string
+  default     = "us-west-2"
+}
+
+variable "alert_email" {
+  description = "Email for final-score alerts. Null means no subscription."
+  type        = string
+  default     = null
+}</code></pre>
+    </figure>
+
+    <p>Then the module call and the first three outputs.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/envs/staging/main.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">module "cluster" {
+  source = "../../modules/cluster"
+
+  environment = "staging"
+  vpc_cidr    = "10.10.0.0/16"
+  alert_email = var.alert_email
+}
+
+output "cluster_name" {
+  value = module.cluster.cluster_name
+}
+
+output "app_namespace" {
+  value = module.cluster.app_namespace
+}</code></pre>
+    </figure>
+
+    <p>That's the whole difference between environments: a name and an address range. Prod's file will say <code>prod</code> and <code>10.20.0.0/16</code>.</p>
+    <p>The module needs matching outputs. Create <code>project/infra/modules/cluster/outputs.tf</code> with these three. More get added in Lessons 4 and 5.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/outputs.tf (first part)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">output "cluster_name" {
+  description = "Name to pass to aws eks update-kubeconfig."
+  value       = module.eks.cluster_name
+}
+
+output "app_namespace" {
+  description = "Namespace the Pod Identity associations expect."
+  value       = var.app_namespace
+}
+
+output "release_name" {
+  description = "Helm release name the Pod Identity associations expect."
+  value       = var.release_name
+}</code></pre>
+    </figure>
+
+    <p>Last, the two example files for values that stay out of git. Copy <code>backend.hcl.example</code> from Lesson 1 into this folder, and add this one.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/envs/staging/terraform.tfvars.example</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># Copy to terraform.tfvars (gitignored). Staging usually leaves this out so a
+# final score isn't emailed twice.
+# alert_email = "you@example.com"</code></pre>
+    </figure>
+
+    <p>If you get stuck, compare with <code>solutions/module-04-eks/infra/</code>. The files there are the finished versions, so they contain pieces you haven't written yet.</p>
+
+    <h2 id="apply">Apply it</h2>
+    <p>Add three targets to <code>project/Makefile</code>, above <code>destroy-bootstrap</code>. The first writes <code>backend.hcl</code> from the bootstrap output, so you never type the bucket name.</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (add)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile">$(ENV_DIR)/backend.hcl:
+	printf 'bucket = "%s"\nregion = "%s"\n' "$$($(TF_BOOT) output -raw state_bucket)" "$(REGION)" &gt; $@</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (add)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile">kubeconfig:
+	mkdir -p $(OUT)
+	aws eks update-kubeconfig --region $(REGION) --name "$$($(TF_ENV) output -raw cluster_name)" --alias $(ENV)</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (add)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile"># Order matters: the load balancer belongs to the Gateway, not to Terraform.
+# It has to be gone before Terraform can delete the network under it.
+down:
+	-$(MAKE) kubeconfig
+	-helm uninstall "$$($(TF_ENV) output -raw release_name)" -n "$$($(TF_ENV) output -raw app_namespace)" --wait --timeout 10m
+	-kubectl delete gateway --all --all-namespaces --wait --timeout=10m
+	-kubectl delete -f $(SETUP)/ --ignore-not-found
+	$(TF_ENV) destroy -input=false -auto-approve -var region=$(REGION)
+	rm -f $(OUT)/$(ENV).kubeconfig $(OUT)/values-$(ENV).yaml</code></pre>
+    </figure>
+
+    <p>You'll use <code>kubeconfig</code> next lesson. <code>down</code> is here now because you need a way out before you create anything. Lines that start with <code>-</code> are allowed to fail, which is what lets <code>down</code> work on a half-built environment.</p>
+    <p>Now initialize. This is the moment the state moves to S3.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make infra/envs/staging/backend.hcl
+terraform -chdir=infra/envs/staging init -input=false -backend-config=backend.hcl</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, trimmed</span>
+      </header>
+      <pre><code>Initializing the backend...
+
+Initializing modules...
+
+Initializing provider plugins...
+...
+Terraform has been successfully initialized!</code></pre>
+      <p class="code-block__note">From the test run. The provider download lines are left out.</p>
+    </figure>
+
+    <p>Read the plan before you approve anything. This is your <code>cdk diff</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">terraform -chdir=infra/envs/staging plan</code></pre>
+    </figure>
+
+    <p>Scroll through it once. Look for the VPC, six subnets, one NAT gateway, the cluster, and a handful of IAM roles and policy attachments. Every line starts with <code>+</code>, because nothing exists yet. Then apply, and answer <code>yes</code> when asked.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">terraform -chdir=infra/envs/staging apply</code></pre>
+    </figure>
+
+    <p>Go and make tea. In the test run the NAT gateway took 1 minute 54 seconds and the cluster took 12 minutes 46 seconds. This is the line you're waiting for.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, one line of many</span>
+      </header>
+      <pre><code>module.cluster.module.eks.aws_eks_cluster.this[0]: Creation complete after 12m46s [id=scores-staging]</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <p>When it finishes, ask AWS what it thinks.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">terraform -chdir=infra/envs/staging output
+aws eks describe-cluster --name scores-staging --region us-west-2 \
+  --query 'cluster.{status:status,version:version}'</code></pre>
+    </figure>
+
+    <p>Output for these two wasn't captured separately, so none is shown. You should see <code>cluster_name = "scores-staging"</code> and a status of <code>ACTIVE</code>.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ If apply fails partway</span>
+      <p>Anything created before the error still exists, and it's recorded in state. Read the error, fix the file, and run <code>apply</code> again. Terraform makes a new plan for what's left. If you want out instead, <code>make down ENV=staging</code> removes what exists.</p>
+    </aside>
+
+    <h2 id="keep">Tear down now or keep it running</h2>
+    <p>You now have a control plane and a NAT gateway billing by the hour, and nothing running on them.</p>
+    <ul>
+      <li><strong>Carrying on to Lesson 3 today?</strong> Keep it.</li>
+      <li><strong>Stopping for the day?</strong> Tear it down. The next lesson starts with one command that rebuilds it.</li>
+    </ul>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make down ENV=staging</code></pre>
+    </figure>
+
+    <p>At this stage a few steps inside <code>down</code> have nothing to act on, such as the Helm release. Make prints those errors with <code>(ignored)</code> and moves on to <code>terraform destroy</code>. In the test run a full environment took 4 minutes 34 seconds to destroy.</p>
+    <p>To rebuild later, run <code>terraform -chdir=infra/envs/staging apply</code> again. The bucket, the repositories, and your <code>backend.hcl</code> are untouched by <code>down</code>.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. A Gateway asks for a public load balancer and none appears. The cluster and the Gateway look fine. What do you check in the VPC?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>That the NAT gateway has an Elastic IP.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>That the public subnets are tagged <code>kubernetes.io/role/elb</code>.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>That the private subnets are at least a /20.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The tags are how the load balancing controller chooses subnets." data-wrong="Not quite. Nothing in a Gateway names a subnet. Look back at the subnet role tags."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. Why does this course skip a customer managed KMS key for the cluster?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Kubernetes API data is already envelope encrypted with an AWS owned key, and a customer key takes at least 7 days to delete.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>EKS Auto Mode doesn't support customer managed keys.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Kubernetes Secrets aren't sensitive enough to encrypt.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. It's a trade-off for an environment that's destroyed daily, and a team with key audit requirements would choose differently." data-wrong="Not quite. Reread the encryption_config section. The data is encrypted either way."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. Your new team runs EKS with managed node groups. Which of these do they operate that Auto Mode would run for them?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The Kubernetes API server.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Their Deployments and Services.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>A node autoscaler, the EBS CSI driver, and the AWS Load Balancer Controller.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Those are add-ons on other clusters and built in with Auto Mode." data-wrong="Not quite. AWS runs the API server on every EKS cluster, and workloads are always yours. Try the Who runs it tool again."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"What does EKS Auto Mode do for you, and what would you give up by choosing it?" Answer in under a minute, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>One module call builds an environment. Staging and prod differ by a name and an address range.</li>
+      <li>Nodes live in private subnets and go out through one NAT gateway, a cost choice that a production network wouldn't make.</li>
+      <li>Subnet role tags tell AWS where load balancers go.</li>
+      <li>Auto Mode runs node scaling, storage, load balancing, and the Pod Identity agent. You give up node access and pay a per-instance fee.</li>
+      <li>EKS bills per cluster per hour even when empty. ECS doesn't. Tear down when you stop.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m4-l2" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (14)</summary>
+      <ul>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Automate cluster infrastructure with EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. What AWS manages, node lifetime, and no SSH or SSM.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/set-builtin-node-pools.html">Enable or Disable Built-in NodePools</a>. Amazon Web Services, Amazon EKS User Guide. The <code>system</code> and <code>general-purpose</code> pools.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/tag-subnets-auto.html">Tag subnets for EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. The two role tags.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/envelope-encryption.html">Default envelope encryption for all Kubernetes API Data</a>. Amazon Web Services, Amazon EKS User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html">Delete an AWS KMS key</a>. Amazon Web Services, AWS KMS Developer Guide. The 7 to 30 day waiting period.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html">Cluster API server endpoint</a>. Amazon Web Services, Amazon EKS User Guide. Public endpoint secured by IAM and RBAC.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/control-plane-logs.html">Send control plane logs to CloudWatch Logs</a>. Amazon Web Services, Amazon EKS User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html">Simplify node lifecycle with managed node groups</a>. Amazon Web Services, Amazon EKS User Guide. Instances in an Auto Scaling group in your account.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/fargate.html">Simplify compute management with AWS Fargate</a>. Amazon Web Services, Amazon EKS User Guide. Fargate profiles, and no DaemonSets.</li>
+        <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html">NAT gateway basics</a>. Amazon Web Services, Amazon VPC User Guide. What happens when zones share one gateway.</li>
+        <li><a href="https://aws.amazon.com/eks/pricing/">Amazon EKS pricing</a>. Amazon Web Services. Per-cluster fee by support tier, and the Auto Mode fee. Read on 2026-12-24.</li>
+        <li><a href="https://aws.amazon.com/ecs/pricing/">Amazon ECS pricing</a>. Amazon Web Services. No additional charge for orchestration. Read on 2026-12-24.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/clusters.html">Amazon ECS clusters</a>. Amazon Web Services, ECS Developer Guide. Clusters and capacity providers.</li>
+        <li><a href="https://github.com/terraform-aws-modules/terraform-aws-eks">terraform-aws-modules/terraform-aws-eks</a>. Community module, GitHub. The inputs used in <code>cluster.tf</code>.</li>
+      </ul>
+      <p>Also linked:</p>
+      <ul>
+        <li><a href="https://github.com/terraform-aws-modules/terraform-aws-vpc">terraform-aws-modules/terraform-aws-vpc</a> (GitHub).</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/functions/cidrsubnet">cidrsubnet</a> (developer.hashicorp.com).</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/autoscaling.html">Scale cluster compute with Karpenter and Cluster Autoscaler</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html">Use Kubernetes volume storage with Amazon EBS</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html">Route internet traffic with AWS Load Balancer Controller</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-agent-setup.html">Set up the Amazon EKS Pod Identity Agent</a> (Amazon EKS User Guide).</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html">View Amazon EKS networking requirements for VPC and subnets</a> (Amazon EKS User Guide).</li>
+        <li><a href="https://aws.amazon.com/kms/pricing/">AWS KMS pricing</a>.</li>
+        <li><a href="https://aws.amazon.com/fargate/pricing/">AWS Fargate pricing</a> (aws.amazon.com).</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-04-eks/lesson-01-terraform-state-budget.html">← Terraform refresher, your state bucket, and a budget alert</a>
+      <a class="btn" href="../module-04-eks/lesson-03-ecr-and-access.html">Images to ECR, and who can reach the cluster →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-makefile.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  /* One button per choice; the matching panel is shown and the rest hidden. */
+  document.querySelectorAll("[data-pick]").forEach(function (root) {
+    var btns = root.querySelectorAll("button[data-key]");
+    var panels = root.querySelectorAll("[data-panel]");
+    function show(key) {
+      btns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-key") === key ? "true" : "false"); });
+      panels.forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== key; });
+    }
+    btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-key")); }); });
+    show(btns[0].getAttribute("data-key"));
+  });
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

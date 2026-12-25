@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Third-party charts, and two releases side by side · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 3 · Helm</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 4</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 3 · Lesson 4</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Third-party charts, and two releases side by side</h1>
+    <p>So far you've been the chart's author. Most days you're a chart's user. This lesson installs somebody else's chart, uses what it provides to autoscale the api, and then uses the release-scoped names from Lesson 1 to run the app twice in one namespace.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>The <code>scores</code> release is running in the <code>tracker</code> namespace, on a <code>deployed</code> revision, with <code>values-local.yaml</code> applied. This lesson adds one cluster add-on and one more release.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Judge a third-party chart before installing it, and pin its version.</li>
+      <li>Install metrics-server from its public chart and explain the kind-only flag it needs.</li>
+      <li>Read <code>kubectl top</code>, and explain how a HorizontalPodAutoscaler picks a replica count.</li>
+      <li>Watch the api scale out under load and back in afterwards.</li>
+      <li>Run two releases of one chart in one namespace, and remove one cleanly.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#why">Why you need a second chart</a></li>
+        <li><a href="#judge">Judge a chart before you install it</a></li>
+        <li><a href="#install">Install metrics-server</a></li>
+        <li><a href="#top">kubectl top</a></li>
+        <li><a href="#hpa">Turn on the chart's autoscaler</a></li>
+        <li><a href="#math">How the autoscaler decides</a></li>
+        <li><a href="#load">Scale it under load</a></li>
+        <li><a href="#two">Two releases, one namespace</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="why">Why you need a second chart</h2>
+    <p>Try this on your cluster: <code>kubectl top pods -n tracker</code>. It can't give you numbers yet, because nothing is serving the metrics API.</p>
+    <p>CPU and memory figures for Pods come from the <a href="https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/">resource metrics pipeline</a>. The API in the middle of it, <code>metrics.k8s.io</code>, is usually provided by an add-on called metrics-server, <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">which has to be installed separately</a>. A kind cluster doesn't include it. Both <code>kubectl top</code> and the HorizontalPodAutoscaler depend on it.</p>
+    <p>You could write the manifests yourself. You shouldn't. The project that builds metrics-server <a href="https://github.com/kubernetes-sigs/metrics-server">publishes a chart for it</a>, and using other people's charts well is a skill of its own.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>There's no ECS equivalent for this step. ECS reports <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cloudwatch-metrics.html">service CPU and memory to CloudWatch</a> without you installing anything. In Kubernetes even basic metrics are an add-on you choose and run.</p>
+    </aside>
+
+    <h2 id="judge">Judge a chart before you install it</h2>
+    <p>A third-party chart is code you're about to run with your cluster credentials. Run four checks before any <code>install</code>. They take about five minutes.</p>
+
+    <h3>1. Add the repository and see who publishes it</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
+helm search repo metrics-server/metrics-server --versions | head -5
+helm show chart metrics-server/metrics-server --version 3.14.0</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · the show chart part is trimmed</span>
+      </header>
+      <pre><code>"metrics-server" has been added to your repositories
+
+NAME                         	CHART VERSION	APP VERSION	DESCRIPTION
+metrics-server/metrics-server	3.14.0       	0.9.0      	Metrics Server is a scalable, efficient source ...
+metrics-server/metrics-server	3.13.1       	0.8.1      	Metrics Server is a scalable, efficient source ...
+metrics-server/metrics-server	3.13.0       	0.8.0      	Metrics Server is a scalable, efficient source ...
+metrics-server/metrics-server	3.12.2       	0.7.2      	Metrics Server is a scalable, efficient source ...
+
+apiVersion: v2
+appVersion: 0.9.0
+home: https://github.com/kubernetes-sigs/metrics-server
+name: metrics-server
+sources:
+- https://github.com/kubernetes-sigs/metrics-server
+type: application
+version: 3.14.0</code></pre>
+      <p class="code-block__note">Real output on 2026-12-24. Newer versions will be listed by the time you run it.</p>
+    </figure>
+
+    <p>A <a href="https://helm.sh/docs/topics/chart_repository/">chart repository</a> is an HTTP server with an index file and packaged charts. <a href="https://helm.sh/docs/helm/helm_repo_add/"><code>helm repo add</code></a> gives it a local nickname. The two version columns show that chart <code>3.14.0</code> ships app <code>0.9.0</code>. That's the <code>version</code> and <code>appVersion</code> split from Lesson 1, seen from the user's side.</p>
+    <p>The <code>home</code> and <code>sources</code> fields point at the <code>kubernetes-sigs</code> organization, and the repository URL is that project's own site. That's what you're looking for: the chart comes from the people who build the software.</p>
+
+    <h3>2. Read the values</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm show values metrics-server/metrics-server --version 3.14.0 | less</code></pre>
+    </figure>
+
+    <p><a href="https://helm.sh/docs/helm/helm_show_values/"><code>helm show values</code></a> prints the chart's <code>values.yaml</code>. This one was 249 lines on the test run. You don't have to absorb it all. Skim it for what you'd need to change, and for anything that surprises you. Two blocks matter here:</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · two blocks from the chart's values</span>
+      </header>
+      <pre><code class="language-yaml">defaultArgs:
+  - --cert-dir=/tmp
+  - --kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname
+  - --kubelet-use-node-status-port
+  - --metric-resolution=15s
+
+args: []</code></pre>
+      <p class="code-block__note">Real output, chart version 3.14.0.</p>
+    </figure>
+
+    <p>The author gave you <code>args</code> as a place to add flags without replacing the defaults. You'll use it in a minute.</p>
+
+    <h3>3. Render it and see what it creates</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm template metrics-server metrics-server/metrics-server --version 3.14.0 \
+  -n kube-system | grep -E '^kind:' | sort | uniq -c</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>   1 kind: APIService
+   2 kind: ClusterRole
+   2 kind: ClusterRoleBinding
+   1 kind: Deployment
+   1 kind: RoleBinding
+   1 kind: Service
+   1 kind: ServiceAccount</code></pre>
+      <p class="code-block__note">Real output, chart version 3.14.0.</p>
+    </figure>
+
+    <p>This is the same <code>helm template</code> you've used all module, now pointed at a remote chart. The kinds tell you how much of the cluster the chart touches.</p>
+    <p>A Deployment and a Service are ordinary. <code>ClusterRole</code>, <code>ClusterRoleBinding</code>, and <code>APIService</code> are cluster-wide: this chart grants permissions across all namespaces and registers a new API. For metrics-server that's expected, since reading every node's metrics is its job. For a chart that claims to be a simple web app, it would be a reason to stop and read the templates.</p>
+
+    <h3>4. Pin the version</h3>
+    <p>Without <code>--version</code>, Helm installs <a href="https://helm.sh/docs/helm/helm_upgrade/">the latest chart version</a> it knows about. That makes the same command do different things on different days. Always pass <code>--version</code>, and change it on purpose, in a commit.</p>
+
+    <h2 id="install">Install metrics-server</h2>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade --install metrics-server metrics-server/metrics-server \
+  --version 3.14.0 -n kube-system \
+  --set 'args={--kubelet-insecure-tls}' --wait</code></pre>
+    </figure>
+
+    <p>It ends with <code>STATUS: deployed</code>. Three things in that command are new.</p>
+    <ul>
+      <li><strong><code>upgrade --install</code></strong> means <a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">install if the release doesn't exist, upgrade if it does</a>. One command that's safe to run twice, which is what you want in a script or a pipeline.</li>
+      <li><strong><code>--set 'args={...}'</code></strong> uses braces, which is how <a href="https://helm.sh/docs/intro/using_helm/"><code>--set</code> writes a list</a>. The single quotes stop your shell from interpreting the braces. A one-item list is about the limit of what's comfortable on the command line.</li>
+      <li><strong><code>-n kube-system</code></strong> puts it with the other cluster add-ons. It isn't part of your app.</li>
+    </ul>
+
+    <h3>Why the insecure flag, and why only here</h3>
+    <p>metrics-server collects its numbers by calling the kubelet on every node over HTTPS. Its README lists a requirement: the kubelet's certificate <a href="https://github.com/kubernetes-sigs/metrics-server">must be signed by the cluster's certificate authority, or validation has to be switched off</a> with <code>--kubelet-insecure-tls</code>. A kind node's kubelet certificate doesn't meet that, so on kind you pass the flag.</p>
+    <p>The same README marks the flag as for testing only. It tells metrics-server to trust whatever answers on the kubelet port. That's acceptable on a single-node cluster inside Docker on your laptop. It isn't something to carry to a real cluster.</p>
+
+    <p>Confirm what was passed, the same way you would for your own release:</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm get values metrics-server -n kube-system
+kubectl get apiservice v1beta1.metrics.k8s.io</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>USER-SUPPLIED VALUES:
+args:
+- --kubelet-insecure-tls
+
+NAME                     SERVICE                      AVAILABLE   AGE
+v1beta1.metrics.k8s.io   kube-system/metrics-server   True        50m</code></pre>
+      <p class="code-block__note">Real output from the project's cluster.</p>
+    </figure>
+
+    <p><code>AVAILABLE True</code> on that APIService is the thing to check. It means the Kubernetes API now forwards metrics requests to the metrics-server Service.</p>
+
+    <h2 id="top">kubectl top</h2>
+    <p>Give it a minute to collect a first sample, then:</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl top pods -n tracker
+kubectl top nodes</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                          CPU(cores)   MEMORY(bytes)
+scores-api-56677f784b-8ldnc   1m           32Mi
+scores-api-56677f784b-n2mcc   1m           35Mi
+scores-postgres-0             4m           30Mi
+
+NAME                   CPU(cores)   CPU(%)   MEMORY(bytes)   MEMORY(%)
+scores-control-plane   699m         6%       2988Mi          18%</code></pre>
+      <p class="code-block__note">Real output from the project's test run. The node figures were taken later, while other work was running.</p>
+    </figure>
+
+    <p><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/"><code>kubectl top</code></a> shows current usage. <code>1m</code> is one thousandth of a CPU core. An idle api Pod uses about that, against a request of <code>50m</code> and a memory limit of <code>192Mi</code>. Those are the numbers from Module 1's lesson on requests and limits, now next to real usage.</p>
+
+    <h2 id="hpa">Turn on the chart's autoscaler</h2>
+    <p>Your <code>values.yaml</code> has had an <code>api.autoscaling</code> block since Lesson 2 with nothing reading it. Write the template now. Two edits to <code>templates/api.yaml</code>.</p>
+    <p>First, the Deployment's replica count. Wrap it:</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · templates/api.yaml</span>
+      </header>
+      <pre><code> spec:
+<span class="diff-add">+  {{- if not .Values.api.autoscaling.enabled }}</span>   replicas: {{ .Values.api.replicas }}
+<span class="diff-add">+  {{- end }}</span>   selector:</code></pre>
+    </figure>
+
+    <p>When an autoscaler owns the count, the Deployment must not state one. If it did, every <code>helm upgrade</code> would put the count back to 2 and fight the autoscaler. The Kubernetes docs recommend <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">removing <code>spec.replicas</code> from the manifest</a> for exactly that reason.</p>
+    <p>Second, add the autoscaler itself at the very end of the file, after the Service.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/api.yaml, appended</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- if .Values.api.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "api") | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ .Values.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.api.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}</code></pre>
+    </figure>
+
+    <p>A <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">HorizontalPodAutoscaler</a> (HPA) points at a workload with <code>scaleTargetRef</code>, sets a floor and a ceiling, and names a metric with a target. This one says: keep average CPU across the api Pods near 60 percent, using between 2 and 5 Pods.</p>
+    <p>Switch it on in <code>values-local.yaml</code>, render to check, then upgrade.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · chart/values-local.yaml, the whole file now</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">league:
+  followedTeams: SEA,BOS
+
+api:
+  autoscaling:
+    enabled: true</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/chart</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm lint score-tracker -f values-local.yaml
+helm upgrade scores score-tracker -n tracker -f values-local.yaml --wait
+kubectl -n tracker get hpa</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · about 45 seconds after the upgrade</span>
+      </header>
+      <pre><code>NAME         REFERENCE               TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+scores-api   Deployment/scores-api   cpu: 3%/60%   2         5         2          46s</code></pre>
+      <p class="code-block__note">Real output from the check run. If TARGETS shows <code>&lt;unknown&gt;</code>, wait for the next metrics sample.</p>
+    </figure>
+
+    <h2 id="math">How the autoscaler decides</h2>
+    <p><code>cpu: 3%/60%</code> reads as "currently 3 percent, target 60". The percentage is of the Pod's CPU <em>request</em>. The HPA measures utilization as <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">a percentage of the resource request</a>. Your request is <code>50m</code>, so 60 percent is 30 millicores per Pod. Without a request there's no percentage to compute, so there's no autoscaling.</p>
+    <p>About every 15 seconds the controller <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">computes a desired count</a>: current replicas, times current utilization over target utilization, rounded up. If the ratio is within 10 percent of 1, it does nothing. Then the result is held between <code>minReplicas</code> and <code>maxReplicas</code>. Try it with this chart's numbers.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="hpa-title">
+      <p class="tool-frame__title">
+        <span id="hpa-title">HPA calculator</span>
+        <span class="tag">Simulation of the documented formula</span>
+      </p>
+      <div class="btn-row">
+        <span class="stepper">
+          <button class="btn" type="button" id="hpa-cpu-less" aria-label="Decrease average CPU per Pod">−</button>
+          <span>average CPU per Pod: <output id="hpa-cpu">30</output>m</span>
+          <button class="btn" type="button" id="hpa-cpu-more" aria-label="Increase average CPU per Pod">+</button>
+        </span>
+        <span class="stepper">
+          <button class="btn" type="button" id="hpa-rep-less" aria-label="Decrease current replicas">−</button>
+          <span>current replicas: <output id="hpa-rep">2</output></span>
+          <button class="btn" type="button" id="hpa-rep-more" aria-label="Increase current replicas">+</button>
+        </span>
+        <button class="btn btn--ghost" type="button" id="hpa-reset">Reset</button>
+      </div>
+      <div class="readout">
+        <span><strong id="hpa-util">60%</strong>utilization (usage ÷ 50m request)</span>
+        <span><strong id="hpa-raw">2</strong>formula result</span>
+        <span><strong id="hpa-want">2</strong>desired replicas (held to 2..5)</span>
+      </div>
+      <p class="tool-frame__status" id="hpa-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Set the average to 130m with 2 replicas. That's the 260 percent you're about to see on the real cluster. The formula asks for 9 Pods and the ceiling holds it at 5.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>This is <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-autoscaling-targettracking.html">target tracking scaling</a> on a service's average CPU: pick a metric, set a target value, give it a minimum and maximum task count. It's the same idea with the same three numbers.</p>
+      <p>One difference to remember. In Kubernetes the percentage is relative to the request you wrote on the container. Change the request and you've changed what "60 percent" means.</p>
+    </aside>
+
+    <h2 id="load">Scale it under load</h2>
+    <p>You need something to send requests. A small Pod inside the cluster does it, calling the api's Service by name in a loop with a short pause. It's the same approach as the <a href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/">HPA walkthrough in the Kubernetes docs</a>. Open two terminals.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 1</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker get hpa scores-api --watch</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker run load --image=busybox:1.37 --restart=Never -- \
+  /bin/sh -c 'while sleep 0.01; do wget -q -O /dev/null http://scores-api/; done'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · the HPA sampled every 30 seconds</span>
+      </header>
+      <pre><code>12:58:19   scores-api   Deployment/scores-api   cpu: 260%/60%   2     5     2     76s
+12:58:49   scores-api   Deployment/scores-api   cpu: 184%/60%   2     5     5     106s
+12:59:19   scores-api   Deployment/scores-api   cpu: 126%/60%   2     5     5     2m16s
+13:00:19   scores-api   Deployment/scores-api   cpu: 109%/60%   2     5     5     3m16s
+13:01:49   scores-api   Deployment/scores-api   cpu: 102%/60%   2     5     5     4m46s</code></pre>
+      <p class="code-block__note">Real output from the check run, some samples left out. A script printed the time before each sample. Columns after the name: targets, min, max, replicas, age.</p>
+    </figure>
+
+    <p>One loop from one small Pod was enough to go from 2 replicas to 5 in under a minute. That says more about a 50m request than about the load. Now look at why, and at what happened next.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker describe hpa scores-api
+kubectl -n tracker top pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · events from describe, then top</span>
+      </header>
+      <pre><code>  Normal  SuccessfulRescale  3m32s  horizontal-pod-autoscaler  New size: 4; reason: cpu resource utilization (percentage of request) above target
+  Normal  SuccessfulRescale  3m17s  horizontal-pod-autoscaler  New size: 5; reason: cpu resource utilization (percentage of request) above target
+
+NAME                          CPU(cores)   MEMORY(bytes)
+load                          81m          2Mi
+scores-api-56677f784b-b56qn   54m          41Mi
+scores-api-56677f784b-bflzd   45m          42Mi
+scores-api-56677f784b-mxtx5   54m          40Mi
+scores-api-56677f784b-p9lk9   50m          44Mi
+scores-api-56677f784b-qhpx2   52m          40Mi
+scores-postgres-0             461m         30Mi</code></pre>
+      <p class="code-block__note">Real output from the check run.</p>
+    </figure>
+
+    <p>Two observations from that.</p>
+    <ul>
+      <li><strong>It hit the ceiling and stayed over target.</strong> Five Pods at about 50m each is still roughly 100 percent of request. The HPA can't go past <code>maxReplicas</code>, so the number stays high. A maxed-out autoscaler is something you alert on.</li>
+      <li><strong>The api wasn't the busy part.</strong> Postgres was using 461m, about nine times any api Pod. Every page view is a database query. Adding api Pods doesn't make one Postgres faster. Autoscaling a stateless tier moves the pressure to whatever sits behind it.</li>
+    </ul>
+
+    <h3>Stop the load and watch it scale in</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker delete pod load --now</code></pre>
+    </figure>
+
+    <p>CPU drops within a sample or two. The replica count doesn't. It stays at 5 for about five minutes, and then:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · the newest event from describe hpa</span>
+      </header>
+      <pre><code>  Normal  SuccessfulRescale  3m11s  horizontal-pod-autoscaler  New size: 2; reason: All metrics below target</code></pre>
+      <p class="code-block__note">Real output from the check run. The load was deleted at about 13:02 and this scale-in happened at about 13:07.</p>
+    </figure>
+
+    <p>That delay is deliberate. Scaling in waits out a <a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">stabilization window, five minutes by default</a>, so a brief dip doesn't remove Pods you'll want back a moment later. Scale out fast, scale in slowly.</p>
+
+    <h2 id="two">Two releases, one namespace</h2>
+    <p>Back in Lesson 1 you put the release name in front of every object name and into every selector. That's what lets you install the same chart again, under a different name, in the same namespace. Do that now.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/chart</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm install demo score-tracker -n tracker --set database.internal.storage=500Mi --wait
+helm list -n tracker
+kubectl -n tracker get deploy,sts,cronjob,gateway</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · some columns trimmed</span>
+      </header>
+      <pre><code>NAME  	NAMESPACE	REVISION	STATUS  	CHART              	APP VERSION
+demo  	tracker  	1       	deployed	score-tracker-0.1.0	0.1.0
+scores	tracker  	5       	deployed	score-tracker-0.1.0	0.1.0
+
+deployment.apps/demo-api     2/2   2     2     6s
+deployment.apps/scores-api   2/2   2     2     6m39s
+statefulset.apps/demo-postgres     1/1   6s
+statefulset.apps/scores-postgres   1/1   6m39s
+cronjob.batch/demo-scores        15 */4 * * *    America/Los_Angeles   False   0
+cronjob.batch/demo-standings     45 7,23 * * *   America/Los_Angeles   False   0
+cronjob.batch/scores-scores      15 */4 * * *    America/Los_Angeles   False   0
+cronjob.batch/scores-standings   45 7,23 * * *   America/Los_Angeles   False   0
+gateway.gateway.networking.k8s.io/demo-gateway     cloud-provider-kind   172.19.0.5   True
+gateway.gateway.networking.k8s.io/scores-gateway   cloud-provider-kind   172.19.0.4   True</code></pre>
+      <p class="code-block__note">Real output from the project's test run.</p>
+    </figure>
+
+    <p>Two complete copies of the app: two apis, two databases with their own volumes, four CronJobs, and two Gateways with different addresses. Open both addresses. <code>demo</code> is empty until its own jobs run, because it has its own database.</p>
+    <p>Names stopped the objects colliding. Selectors stop the traffic crossing. Ask for one release's Pods by its <code>instance</code> label:</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker get pods -l app.kubernetes.io/instance=demo</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                        READY   STATUS    RESTARTS   AGE
+demo-api-64f854684c-fwfjh   1/1     Running   0          11s
+demo-api-64f854684c-mtcgg   1/1     Running   0          11s
+demo-postgres-0             1/1     Running   0          11s</code></pre>
+      <p class="code-block__note">Real output from the check run.</p>
+    </figure>
+
+    <p>The <code>demo-api</code> Service selects on that same label plus <code>name: api</code>, so it can only ever reach those two Pods. Without <code>instance</code> in the selector, both Services would have balanced across all four.</p>
+    <p>What the two releases do share is the pair of Secrets, <code>postgres</code> and <code>feed</code>, because both use the default <code>existingSecret</code> names. That's fine for a demo. For real separation you'd give each release its own Secret names through values, or its own namespace.</p>
+
+    <h3>Where you'd use this</h3>
+    <ul>
+      <li>A preview copy of the app per pull request, removed when the branch merges.</li>
+      <li>The same chart once per league or per customer, each with its own values file.</li>
+      <li>Trying a risky chart change next to the working release before upgrading it.</li>
+    </ul>
+
+    <h3>Remove the second release</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm uninstall demo -n tracker
+kubectl -n tracker get pvc</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · some columns trimmed</span>
+      </header>
+      <pre><code>release "demo" uninstalled
+NAME                     STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS
+data-demo-postgres-0     Bound    pvc-098dd6ee-5d99-49c1-9471-e39035d9ad23   500Mi      RWO            standard
+data-scores-postgres-0   Bound    pvc-eeb1f5e3-98c8-4b7b-a749-d7de6d73b9da   1Gi        RWO            standard</code></pre>
+      <p class="code-block__note">Real output from the check run.</p>
+    </figure>
+
+    <p><a href="https://helm.sh/docs/helm/helm_uninstall/"><code>helm uninstall</code></a> removes everything the release created, and its history. The <code>scores</code> release is untouched. But <code>data-demo-postgres-0</code> is still there. Helm didn't create that claim. The StatefulSet did, from its <code>volumeClaimTemplates</code>, and Kubernetes <a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">doesn't delete a StatefulSet's volumes when the StatefulSet goes</a>. That default protects data. It also means leftovers.</p>
+
+    <aside class="callout callout--danger">
+      <span class="callout__label">✕ This deletes data</span>
+      <p><code>kubectl -n tracker delete pvc data-demo-postgres-0</code> removes the demo database's volume for good. Check the name twice. The one with <code>scores</code> in it is the database you're keeping.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="c">
+        <legend>1. The api requests 50m of CPU and the HPA target is 60 percent. Two Pods average 90m each. With a maximum of 5, how many replicas does the HPA want?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>3, because usage is 1.5 times the target.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>6, because 2 × 180 ÷ 60 is 6.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>5. Utilization is 180 percent, the formula gives 6, and the maximum holds it at 5.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Utilization is measured against the request, and the result is held between min and max." data-wrong="Not quite. Work out utilization as usage over request first, then try the calculator."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. Before installing a chart you found online, which check tells you whether it touches things outside its own namespace?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Render it with <code>helm template</code> and look at the kinds: ClusterRole, ClusterRoleBinding, APIService, and CRDs are cluster-wide.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span><code>helm search repo</code>, which lists the namespaces a chart uses.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Nothing can tell you until it's installed.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Rendering shows exactly what would be created, before anything is." data-wrong="Not quite. You have a command that prints everything a chart would create without creating it."></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>3. You run <code>helm uninstall demo</code>. Its Postgres PersistentVolumeClaim is still there. Why?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>The uninstall failed partway.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>The claim was created by the StatefulSet from its template, and StatefulSet volumes aren't deleted with the StatefulSet.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Helm keeps volumes for ten revisions.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. It protects data by default, so cleaning up the claim is a separate, deliberate step." data-wrong="Not quite. Think about which controller created that claim. It wasn't Helm."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Your team wants to add a third-party Helm chart to the cluster. What do you check first?" Answer in under a minute. Then a follow-up: "The HPA shows 100%/60% and five of five replicas. What's it telling you?"</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Before installing someone else's chart: see who publishes it, read its values, render it and look at the kinds, and pin the version.</li>
+      <li><code>helm upgrade --install</code> is the one command that's safe to run repeatedly.</li>
+      <li>metrics-server provides the metrics API that <code>kubectl top</code> and the HPA need. <code>--kubelet-insecure-tls</code> is a kind-only shortcut.</li>
+      <li>HPA utilization is usage divided by the request. Desired replicas is current replicas times utilization over target, rounded up, held between min and max.</li>
+      <li>When an HPA owns the count, the Deployment template leaves <code>replicas</code> out.</li>
+      <li>Scale-out is quick, scale-in waits about five minutes, and autoscaling one tier shifts load to the next.</li>
+      <li>Release-scoped names and an <code>instance</code> label in every selector let two releases share a namespace. Uninstalling one leaves its StatefulSet volumes behind.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m3-l4" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (12)</summary>
+      <ul>
+        <li><a href="https://github.com/kubernetes-sigs/metrics-server">Kubernetes Metrics Server</a>. Kubernetes SIG Instrumentation, github.com. Requirements, the Helm chart, and the <code>--kubelet-insecure-tls</code> flag.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/">Resource metrics pipeline</a>. The Kubernetes Authors, kubernetes.io. Where <code>kubectl top</code> gets its numbers.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/">Horizontal Pod Autoscaling</a>. The Kubernetes Authors, kubernetes.io. The algorithm, tolerance, the stabilization window, and removing <code>spec.replicas</code>.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/">HorizontalPodAutoscaler Walkthrough</a>. The Kubernetes Authors, kubernetes.io. Generating load from a Pod in the cluster.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_top/">kubectl top</a>. The Kubernetes Authors, kubernetes.io. Resource usage for Pods and nodes.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/">StatefulSets</a>. The Kubernetes Authors, kubernetes.io. Volumes are kept when a StatefulSet is deleted.</li>
+        <li><a href="https://helm.sh/docs/topics/chart_repository/">The Chart Repository Guide</a>. The Helm Authors, helm.sh. What a chart repository is.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_show_values/">helm show values</a> and <a href="https://helm.sh/docs/helm/helm_repo_add/">helm repo add</a>. The Helm Authors, helm.sh. Inspecting a chart before installing it.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. The Helm Authors, helm.sh. <code>--version</code> and the default of the latest chart.</li>
+        <li><a href="https://helm.sh/docs/howto/charts_tips_and_tricks/">Chart Development Tips and Tricks</a>. The Helm Authors, helm.sh. Install or upgrade with one command.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_uninstall/">helm uninstall</a>. The Helm Authors, helm.sh. What uninstalling removes.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-autoscaling-targettracking.html">Use a target metric to scale Amazon ECS services</a>. Amazon Web Services, ECS Developer Guide. Target tracking scaling policies.</li>
+      </ul>
+      <p>Also linked: <a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a> (helm.sh) for list syntax in <code>--set</code>, and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cloudwatch-metrics.html">Amazon ECS CloudWatch metrics</a> (docs.aws.amazon.com). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-03-install-upgrade-rollback.html">← Install, upgrade, rollback</a>
+      <a class="btn" href="lesson-05-kustomize-break-and-fix.html">Kustomize in ten minutes, and break and fix →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var REQUEST = 50, TARGET = 60, MIN = 2, MAX = 5, TOLERANCE = 0.1;
+  var cpu, replicas;
+  var el = function (id) { return document.getElementById(id); };
+
+  function render() {
+    var util = Math.round(cpu / REQUEST * 100);
+    var ratio = util / TARGET;
+    var within = Math.abs(ratio - 1) <= TOLERANCE;
+    var raw = within ? replicas : Math.ceil(replicas * ratio);
+    var want = Math.min(MAX, Math.max(MIN, raw));
+    el("hpa-cpu").textContent = cpu;
+    el("hpa-rep").textContent = replicas;
+    el("hpa-util").textContent = util + "%";
+    el("hpa-raw").textContent = raw;
+    el("hpa-want").textContent = want;
+    var msg;
+    if (within) msg = "Within 10 percent of the target. No change.";
+    else if (raw > MAX) msg = "Scale out, but the formula wants " + raw + " and maxReplicas holds it at " + MAX + ".";
+    else if (raw < MIN) msg = "Scale in, but minReplicas holds it at " + MIN + ".";
+    else if (want > replicas) msg = "Scale out from " + replicas + " to " + want + ".";
+    else if (want < replicas) msg = "Scale in from " + replicas + " to " + want + ", after the stabilization window.";
+    else msg = "The formula gives the current count. No change.";
+    el("hpa-msg").textContent = "ceil(" + replicas + " × " + util + " ÷ " + TARGET + "). " + msg;
+    el("hpa-cpu-less").disabled = cpu <= 0;
+    el("hpa-cpu-more").disabled = cpu >= 200;
+    el("hpa-rep-less").disabled = replicas <= MIN;
+    el("hpa-rep-more").disabled = replicas >= MAX;
+  }
+
+  function step(id, other, fn) {
+    el(id).addEventListener("click", function () {
+      fn();
+      render();
+      if (el(id).disabled) el(other).focus();
+    });
+  }
+
+  function reset() { cpu = 30; replicas = 2; render(); }
+
+  step("hpa-cpu-less", "hpa-cpu-more", function () { cpu = Math.max(0, cpu - 10); });
+  step("hpa-cpu-more", "hpa-cpu-less", function () { cpu = Math.min(200, cpu + 10); });
+  step("hpa-rep-less", "hpa-rep-more", function () { replicas = Math.max(MIN, replicas - 1); });
+  step("hpa-rep-more", "hpa-rep-less", function () { replicas = Math.min(MAX, replicas + 1); });
+  el("hpa-reset").addEventListener("click", reset);
+  reset();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

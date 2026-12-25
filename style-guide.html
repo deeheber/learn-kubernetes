@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Style guide · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the style guide</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Style guide</span>
+</nav>
+
+<main id="main" class="page">
+  <h1>Style guide</h1>
+  <p>Every page in this course gets its look from one file, <code>assets/theme.css</code>. This page shows everything that file defines. Change a token there and every lesson changes with it.</p>
+
+  <h2>Identity</h2>
+  <div class="card">
+    <p><strong>Name:</strong> Rink-side engineering notebook.</p>
+    <p><strong>Tone:</strong> practical, calm, direct. A colleague showing you how it works, with the cluster open in the next window.</p>
+    <p><strong>Idea:</strong> ice white and deep navy for reading, teal for anything you can act on, blue-line blue for the ECS comparisons, and goal-light red kept for failures and the objective.</p>
+    <p class="objective">I can take a multi-service app from my laptop to EKS using Helm and Terraform, hand the repo to a team as a starting template, and answer interview questions about every piece of it.</p>
+  </div>
+
+  <h2>Color</h2>
+  <p>Light and dark follow your system setting. Both sets use the same token names.</p>
+  <div class="grid grid--3" id="swatches">
+    <div class="swatch" data-token="--color-bg" data-use="Page background"></div>
+    <div class="swatch" data-token="--color-bg-subtle" data-use="Inline code, table of contents"></div>
+    <div class="swatch" data-token="--color-surface" data-use="Cards, callouts, tool frames"></div>
+    <div class="swatch" data-token="--color-text" data-use="Body text and headings"></div>
+    <div class="swatch" data-token="--color-text-muted" data-use="Captions and secondary text"></div>
+    <div class="swatch" data-token="--color-primary" data-use="Links, primary buttons, progress"></div>
+    <div class="swatch" data-token="--color-rink-blue" data-use="ECS callouts, hero rule, chain"></div>
+    <div class="swatch" data-token="--color-rink-red" data-use="Objective and pull-quote rule"></div>
+    <div class="swatch" data-token="--color-success" data-use="Fixes, right answers, free label"></div>
+    <div class="swatch" data-token="--color-warning" data-use="Cost and cleanup warnings, paid label"></div>
+    <div class="swatch" data-token="--color-danger" data-use="Failures and broken lines only"></div>
+    <div class="swatch" data-token="--color-code-bg" data-use="Code blocks and event logs"></div>
+  </div>
+
+  <h2>Typography</h2>
+  <div class="card">
+    <h1>Heading one, Space Grotesk</h1>
+    <h2>Heading two, for lesson sections</h2>
+    <h3>Heading three, for steps inside a section</h3>
+    <p>Body text is IBM Plex Sans at a line height of 1.65. Lesson prose is capped at about 68 characters a line, because long lines are tiring to read. Paragraphs stay under five lines.</p>
+    <p>Commands and names are set in IBM Plex Mono, like <code>kubectl get pods</code>. Keys look like <span class="kbd">Ctrl</span> + <span class="kbd">C</span>.</p>
+    <p class="pull-quote">A pull quote carries the one sentence worth remembering.</p>
+  </div>
+
+  <h2>Spacing and radius</h2>
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Token</th><th>Size</th><th>Used for</th></tr></thead>
+        <tbody>
+          <tr><td><code>--space-2</code></td><td>0.5rem</td><td>Gaps inside a component</td></tr>
+          <tr><td><code>--space-4</code></td><td>1rem</td><td>Paragraph spacing, padding</td></tr>
+          <tr><td><code>--space-6</code></td><td>1.5rem</td><td>Between blocks</td></tr>
+          <tr><td><code>--space-8</code></td><td>2rem</td><td>Before a heading</td></tr>
+          <tr><td><code>--radius-md</code></td><td>8px</td><td>Buttons, code, callouts</td></tr>
+          <tr><td><code>--radius-lg</code></td><td>14px</td><td>Cards and tool frames</td></tr>
+          <tr><td><code>--tap</code></td><td>44px</td><td>Smallest touch target</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2>Components</h2>
+
+  <h3>Tags</h3>
+  <div class="tag-row">
+    <span class="tag">35 min</span>
+    <span class="tag tag--free">Free · runs on your laptop</span>
+    <span class="tag tag--paid">$ Costs money in AWS</span>
+  </div>
+
+  <h3>Callouts</h3>
+  <aside class="callout callout--note"><span class="callout__label">Where you are</span><p>The two-line recap that opens every lesson.</p></aside>
+  <aside class="callout callout--ecs"><span class="callout__label">In ECS terms</span><p>A comparison, used only where a real equivalent exists. Where there isn't one, the lesson says so in a single line.</p></aside>
+  <aside class="callout callout--warning">
+    <span class="callout__label">$ This lesson costs money</span>
+    <p><strong>Creates:</strong> an EKS cluster, a NAT gateway, a load balancer, and a small RDS instance in us-west-2.</p>
+    <p><strong>Costs:</strong> about $0.38 an hour, or $9 a day, for as long as it's up.</p>
+    <p><strong>To stop paying:</strong> <code>make down ENV=staging</code>. The last step of this lesson walks you through it.</p>
+  </aside>
+  <aside class="callout callout--success"><span class="callout__label">✓ The fix</span><p>What to do after something broke.</p></aside>
+  <aside class="callout callout--danger"><span class="callout__label">✕ This deletes data</span><p>Reserved for steps you can't undo.</p></aside>
+  <aside class="callout callout--question"><span class="callout__label">Say it out loud</span><p>An interview-style prompt at the end of a lesson.</p></aside>
+
+  <h3>Code</h3>
+  <figure class="code-block" data-lang="bash">
+    <header class="code-block__header"><span class="code-block__lang">bash</span><button class="code-block__copy" type="button">Copy</button></header>
+    <pre><code class="language-bash">kubectl get pods --watch</code></pre>
+    <p class="code-block__note">Notes under a block say where output came from.</p>
+  </figure>
+
+  <h3>Buttons and progress</h3>
+  <div class="btn-row">
+    <button class="btn btn--primary" type="button">Primary</button>
+    <button class="btn" type="button">Default</button>
+    <button class="btn btn--ghost" type="button">Ghost</button>
+    <button class="btn" type="button" aria-pressed="true">Selected</button>
+    <span class="btn" aria-disabled="true">Not available</span>
+  </div>
+  <div class="progress-bar" role="progressbar" aria-label="Sample progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" id="sample-bar"><div class="progress-bar__fill"></div></div>
+
+  <h3>Figure, chain, divider</h3>
+  <figure class="figure">
+    <ol class="chain">
+      <li><strong>Deployment</strong> You write this.<span class="chain__owns">owns a ReplicaSet</span></li>
+      <li><strong>ReplicaSet</strong> Created for you.<span class="chain__owns">owns the Pods</span></li>
+      <li><strong>Pods</strong> Where containers run.<span class="chain__owns">run on a node</span></li>
+    </ol>
+    <figcaption class="figure__caption">Captions say what to notice. They don't number the figure.</figcaption>
+  </figure>
+  <hr class="divider">
+
+  <h3>Tool frame</h3>
+  <section class="tool-frame">
+    <p class="tool-frame__title"><span>Anything interactive sits in a frame like this</span><span class="tag">Simulation</span></p>
+    <div class="pods">
+      <button class="pod" type="button"><span class="pod__status">✓ Running</span><span class="pod__name">x2kqp</span></button>
+      <button class="pod pod--pending" type="button"><span class="pod__status">… Pending</span><span class="pod__name">m7dbz</span></button>
+      <button class="pod pod--terminating" type="button" disabled><span class="pod__status">✕ Terminating</span><span class="pod__name">q4hfn</span></button>
+    </div>
+    <p class="tool-frame__status">State is always a word and a mark, never color alone.</p>
+  </section>
+
+  <h3>Notice, check-in, timeline</h3>
+  <p class="notice"><strong>Notice:</strong> a dashed strip for anything provisional, like output that was not captured from a real run.</p>
+  <form class="quiz">
+    <fieldset>
+      <legend>A check-in question, phrased like an interview</legend>
+      <label><input type="radio" name="sg" value="a"> An answer</label>
+      <label><input type="radio" name="sg" value="b"> Another answer</label>
+      <p class="quiz__feedback" data-state="right">✓ Feedback appears here, with a mark and a word.</p>
+    </fieldset>
+  </form>
+  <ol class="timeline">
+    <li><time>Late January</time><span>A milestone</span></li>
+    <li><time>Mid-February</time><span>The next one</span></li>
+  </ol>
+
+  <h3>Diff, event log, manifest lines</h3>
+  <figure class="code-block">
+    <header class="code-block__header"><span class="code-block__lang">diff</span></header>
+    <pre><code><span class="diff-del">-  replicas: 3</span><span class="diff-add">+  replicas: 5</span></code></pre>
+  </figure>
+  <ul class="event-log">
+    <li>replicaset-controller  SuccessfulCreate  Created pod: api-7c9d4b6f58-x2kqp</li>
+    <li>kubelet  Killing  Stopping container api</li>
+  </ul>
+  <ol class="yaml">
+    <li><button class="yaml__line" type="button" aria-pressed="false"><span class="k">kind</span>: <span class="s">Service</span></button></li>
+    <li><button class="yaml__line" type="button" aria-pressed="true">  <span class="k">port</span>: <span class="n">80</span></button></li>
+    <li><button class="yaml__line yaml__line--broken" type="button" aria-pressed="false">  <span class="k">targetPort</span>: <span class="n">3000</span></button></li>
+  </ol>
+  <p class="figure__caption">A selectable line, a selected line, and a broken line in the manifest explorer.</p>
+
+  <h2>Tone examples</h2>
+  <div class="card">
+    <p><strong>Like this:</strong> "They come straight back, with new names. You deleted what exists. You didn't change what was asked for, so the loop did its job."</p>
+    <p><strong>Not like this:</strong> "It is important to understand that Kubernetes provides a powerful self-healing mechanism that ensures high availability."</p>
+    <p>Short sentences. Contractions. Say what happens and why. Name the trade-off as an engineering choice. Where the course has an opinion, it says "this course does X" and gives the reason.</p>
+  </div>
+
+  <h2>Don't list</h2>
+  <ul>
+    <li>Don't put colors, fonts, or sizes in a lesson page. They live in <code>theme.css</code>.</li>
+    <li>Don't use red for anything except a failure, a destructive step, or the objective rule.</li>
+    <li>Don't write a paragraph longer than five lines, or show a code block longer than about twenty without a break.</li>
+    <li>Don't state a fact without a link to its source. If there's no source, cut it or mark it as opinion.</li>
+    <li>Don't show terminal output that wasn't captured from a real run.</li>
+    <li>Don't open a paid lesson without the cost callout, or close one without the teardown step.</li>
+    <li>Don't use em dashes.</li>
+  </ul>
+
+  <h2>Accessibility and device</h2>
+  <ul>
+    <li><strong>Device:</strong> responsive. Checked at 375, 768, and 1280 pixels, with no sideways scrolling.</li>
+    <li><strong>Done:</strong> semantic HTML, a skip link, visible focus rings, 44 pixel touch targets, labels on every input, state shown with a word and a mark, live regions on the interactive pieces, and reduced motion respected.</li>
+    <li><strong>Dark mode:</strong> follows your system setting. There's no in-page switch.</li>
+    <li><strong>Left out on purpose:</strong> a print stylesheet and a language switch.</li>
+  </ul>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="credits.html">Credits and sources</a> ·
+  <a href="style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="assets/course.js"></script>
+<script>
+(function () {
+  document.querySelectorAll(".swatch").forEach(function (s) {
+    var token = s.getAttribute("data-token");
+    var chip = document.createElement("div");
+    chip.className = "swatch__chip";
+    chip.style.background = "var(" + token + ")";
+    var meta = document.createElement("div");
+    meta.className = "swatch__meta";
+    var code = document.createElement("code");
+    code.textContent = token;
+    meta.appendChild(code);
+    meta.appendChild(document.createTextNode(s.getAttribute("data-use")));
+    s.appendChild(chip);
+    s.appendChild(meta);
+  });
+  document.querySelector("#sample-bar .progress-bar__fill").style.width = "40%";
+})();
+</script>
+</body>
+</html>

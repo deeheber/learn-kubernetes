@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manifest explorer · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the explorer</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Tools</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Manifest explorer</span>
+</nav>
+
+<main id="main" class="page">
+  <div class="tag-row"><span class="tag">Tool</span><span class="tag tag--free">Free · runs in your browser</span></div>
+  <h1>Manifest explorer</h1>
+  <p>This is the score tracker's <code>api</code>: one Deployment and one Service. Select any line to see what it does, why it's there, and what it maps to in ECS. Then break it and see how the failure shows up.</p>
+
+  <section class="tool-frame" aria-labelledby="break-title">
+    <p class="tool-frame__title"><span id="break-title">Break it</span><span class="tag">One mistake at a time</span></p>
+    <div class="btn-row" id="breaks"></div>
+    <p class="verdict" id="verdict" role="status" aria-live="polite" data-state="ok">✓ Healthy. Two Pods run, the Service finds both, and traffic reaches port 8080.</p>
+    <p id="verdict-detail"></p>
+  </section>
+
+  <div class="explorer">
+    <ol class="yaml" id="yaml" aria-label="api.yaml, select a line for an explanation"></ol>
+
+    <aside class="card explain" id="explain" aria-live="polite">
+      <h3 id="ex-title">Select a line</h3>
+      <dl>
+        <dt>What it is</dt><dd id="ex-what">Every highlighted line in the manifest has a note. Start with <code>selector</code>. It's the line that trips people up most.</dd>
+        <dt>Why it matters</dt><dd id="ex-why">You'll write this file yourself in Module 2. This page is the reference to come back to.</dd>
+        <dt>In ECS terms</dt><dd id="ex-ecs">Each note says what the closest ECS setting is, or that there isn't one.</dd>
+      </dl>
+    </aside>
+  </div>
+
+  <details class="lesson__sources">
+    <summary>Sources for this tool (9)</summary>
+    <ul>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. Replicas, selectors, and the rule that the selector must match the template labels.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/services-networking/service/">Service</a>. The Kubernetes Authors, kubernetes.io. Selectors, <code>port</code>, and <code>targetPort</code>.</li>
+      <li><a href="https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/">Debug Services</a>. The Kubernetes Authors, kubernetes.io. Checking whether a Service has EndpointSlices.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">Recommended Labels</a>. The Kubernetes Authors, kubernetes.io. The <code>app.kubernetes.io/name</code> label.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. ImagePullBackOff.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, Readiness, and Startup Probes</a>. The Kubernetes Authors, kubernetes.io.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. The Kubernetes Authors, kubernetes.io. Requests, limits, and scheduling.</li>
+      <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">Amazon ECS task definition parameters</a> and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect</a>. Amazon Web Services, ECS Developer Guide. The ECS side of each comparison.</li>
+    </ul>
+    <p>Links checked 2026-12-24. The ECS comparisons are the course's own mapping, and they're approximate where the note says "closest".</p>
+  </details>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var NAME = "app.kubernetes.io/name";
+
+  /* Each line: [text, note id]. A note id of "" means the line has no note. */
+  var LINES = [
+    ["apiVersion: apps/v1", "apiversion"],
+    ["kind: Deployment", "kind-deploy"],
+    ["metadata:", ""],
+    ["  name: api", "name"],
+    ["  labels:", ""],
+    ["    " + NAME + ": api", "labels"],
+    ["spec:", ""],
+    ["  replicas: 2", "replicas"],
+    ["  selector:", "selector"],
+    ["    matchLabels:", "selector"],
+    ["      " + NAME + ": api", "selector"],
+    ["  template:", "template"],
+    ["    metadata:", ""],
+    ["      labels:", "tpl-labels"],
+    ["        " + NAME + ": api", "tpl-labels"],
+    ["    spec:", ""],
+    ["      containers:", ""],
+    ["        - name: api", ""],
+    ["          image: score-api:0.1.0", "image"],
+    ["          ports:", ""],
+    ["            - containerPort: 8080", "containerport"],
+    ["          envFrom:", "envfrom"],
+    ["            - configMapRef:", "envfrom"],
+    ["                name: api-config", "envfrom"],
+    ["          readinessProbe:", "readiness"],
+    ["            httpGet:", "readiness"],
+    ["              path: /healthz", "readiness"],
+    ["              port: 8080", "readiness"],
+    ["          resources:", ""],
+    ["            requests:", "requests"],
+    ["              cpu: 100m", "requests"],
+    ["              memory: 128Mi", "requests"],
+    ["            limits:", "limits"],
+    ["              memory: 256Mi", "limits"],
+    ["---", ""],
+    ["apiVersion: v1", "apiversion"],
+    ["kind: Service", "kind-svc"],
+    ["metadata:", ""],
+    ["  name: api", "svc-name"],
+    ["spec:", ""],
+    ["  selector:", "svc-selector"],
+    ["    " + NAME + ": api", "svc-selector"],
+    ["  ports:", ""],
+    ["    - port: 80", "port"],
+    ["      targetPort: 8080", "targetport"]
+  ];
+
+  var NOTES = {
+    "apiversion": ["apiVersion", "Which API group and version this object belongs to. Deployments live in apps/v1. Services live in the core group, written as v1.", "The API server uses it with kind to decide how to validate the rest of the file. A wrong value is rejected before anything runs.", "No equivalent. ECS has a separate API call for each resource type instead of one versioned object format."],
+    "kind-deploy": ["kind: Deployment", "The type of object. A Deployment keeps a set of identical Pods running and manages replacing them when the template changes.", "It's the default choice for a stateless service like this api.", "Closest: an ECS service. It also keeps a desired number of copies running and handles rolling out a new version."],
+    "name": ["metadata.name", "The object's name, unique for its kind within a namespace.", "It's what you type in kubectl, and it becomes the prefix of every ReplicaSet and Pod this Deployment creates.", "The service name."],
+    "labels": ["metadata.labels", "Key and value tags on the Deployment object itself. This key is one of the labels the Kubernetes docs recommend.", "These help you and your tools filter. They don't select Pods. The selector and the template labels below do that.", "Closest: resource tags. ECS tags don't drive routing or ownership, so the match is loose."],
+    "replicas": ["spec.replicas", "How many Pods you want. This is the desired state from Lesson 1.", "The ReplicaSet controller compares this number with what exists and creates or removes Pods to match.", "desiredCount on the service."],
+    "selector": ["spec.selector", "The rule for which Pods belong to this Deployment: any Pod carrying this label.", "Kubernetes finds Pods by label, not by a list of IDs. The selector must match the template labels below, or the API rejects the Deployment.", "No equivalent. An ECS service tracks its own tasks directly, so there's nothing to match up."],
+    "template": ["spec.template", "The blueprint for each Pod. Everything indented under it describes one Pod.", "Change anything in here and the Deployment rolls out a new ReplicaSet. Change something outside it, like replicas, and no rollout happens.", "The task definition. One difference: it's embedded here, not registered as a separate versioned resource."],
+    "tpl-labels": ["template.metadata.labels", "The labels stamped on every Pod this Deployment creates.", "Two things find Pods through these: the Deployment's own selector, and the Service's selector at the bottom of the file.", "No equivalent. ECS wires a service to its tasks and target group for you."],
+    "image": ["image", "The container image to run, with its tag. On kind you load this image into the cluster yourself in Module 2.", "A tag you can't pull is one of the most common first failures. Pin a version. Avoid latest, because you can't tell what's running.", "image in the container definition."],
+    "containerport": ["containerPort", "The port the process inside the container listens on.", "It's documentation for people and tools. The Service's targetPort is what actually has to match where the app listens.", "containerPort in portMappings."],
+    "envfrom": ["envFrom / configMapRef", "Loads every key in the ConfigMap named api-config as an environment variable.", "Config stays out of the image, so the same image runs in dev, staging, and prod with different ConfigMaps.", "Closest: environment and environmentFiles in the container definition."],
+    "readiness": ["readinessProbe", "A check the kubelet runs to decide whether this container is ready to accept traffic.", "Until it passes, the Pod isn't sent requests through the Service. A wrong path here means Pods that run but never serve.", "Closest: the target group health check, which decides whether the load balancer sends a task traffic."],
+    "requests": ["resources.requests", "The CPU and memory this container asks for.", "The scheduler uses requests to decide which node the Pod fits on. Ask for more than any node has free and the Pod stays Pending.", "Closest: cpu on the container, and memoryReservation, the soft memory limit."],
+    "limits": ["resources.limits", "The most this container may use. Only memory is limited here.", "A container that goes past its memory limit is killed. You'll cause that on purpose in the Module 1 break and fix lab.", "Closest: memory, the hard limit, on the container definition."],
+    "kind-svc": ["kind: Service", "A stable name and virtual IP in front of a changing set of Pods.", "Pods come and go with new IPs. Other workloads talk to the Service name, api, and never to a Pod directly.", "Closest: Service Connect, or a load balancer target group. Both give callers one stable address."],
+    "svc-name": ["Service metadata.name", "The Service's name, which is also its DNS name inside the namespace.", "The Gateway route you write in Module 2 sends traffic to this name. Rename the Service and the route points at nothing.", "The Service Connect or service discovery name."],
+    "svc-selector": ["Service spec.selector", "Which Pods receive this Service's traffic: any ready Pod carrying this label.", "Nothing links a Service to a Deployment except matching labels. A typo here still applies cleanly and then routes to nothing.", "No equivalent. In ECS you attach the service to a target group explicitly."],
+    "port": ["port", "The port the Service listens on.", "Callers use this one. It doesn't have to match the container's port, which is why http://api works without a port number.", "The listener port on a load balancer."],
+    "targetport": ["targetPort", "The port on the Pod that the Service forwards to.", "It has to be where the app is listening. If it's wrong, the Service has Pods behind it and every connection is refused.", "The target group port, which points at the task's containerPort."]
+  };
+
+  /* Each break: label, line index to change, replacement text, verdict, detail. */
+  var BREAKS = [
+    ["Typo in the Service selector", 41, "    " + NAME + ": apii",
+      "✕ The Service applies without any error, and routes to nothing.",
+      "No Pod carries the label apii, so the Service has no endpoints. Requests to http://api fail. Check with: kubectl get endpointslices -l kubernetes.io/service-name=api"],
+    ["Wrong targetPort", 44, "      targetPort: 3000",
+      "✕ The Service finds both Pods, and every connection is refused.",
+      "Nothing in the container listens on 3000. Compare the Service with the Pod: kubectl describe service api, then kubectl get pod -o yaml and look at where the app listens."],
+    ["Template labels don't match", 14, "        " + NAME + ": web",
+      "✕ The API server rejects the Deployment. Nothing is created.",
+      "A Deployment's selector must match its template labels. kubectl apply fails right away and tells you so. This is the easy one, because it fails loudly."],
+    ["Image tag that doesn't exist", 18, "          image: score-api:0.1.9",
+      "✕ Pods are created and never start. Status shows ImagePullBackOff.",
+      "The kubelet can't pull the image and backs off between tries. The reason is in the events at the bottom of: kubectl describe pod <name>"],
+    ["Wrong readiness path", 26, "              path: /health",
+      "✕ Pods run, and never become Ready. The rollout stalls.",
+      "The probe gets a 404, so the Pods aren't sent traffic. kubectl get pods shows 0/1 in the READY column, and kubectl describe pod shows the failing probe."]
+  ];
+
+  var yamlEl = document.getElementById("yaml");
+  var breaksEl = document.getElementById("breaks");
+  var verdictEl = document.getElementById("verdict");
+  var detailEl = document.getElementById("verdict-detail");
+  var active = -1;
+  var selected = "";
+  var OK_TEXT = verdictEl.textContent;
+
+  function paint(target, text) {
+    var m = /^(\s*(?:- )?)([^:\s][^:]*)(:)(\s*)(.*)$/.exec(text);
+    if (!m || text === "---") { target.textContent = text; return; }
+    target.appendChild(document.createTextNode(m[1]));
+    var k = document.createElement("span"); k.className = "k"; k.textContent = m[2];
+    target.appendChild(k);
+    target.appendChild(document.createTextNode(m[3] + m[4]));
+    if (m[5]) {
+      var v = document.createElement("span");
+      v.className = /^\d/.test(m[5]) ? "n" : "s";
+      v.textContent = m[5];
+      target.appendChild(v);
+    }
+  }
+
+  function show(id) {
+    selected = id;
+    var n = NOTES[id];
+    document.getElementById("ex-title").textContent = n[0];
+    document.getElementById("ex-what").textContent = n[1];
+    document.getElementById("ex-why").textContent = n[2];
+    document.getElementById("ex-ecs").textContent = n[3];
+    renderYaml();
+  }
+
+  function renderYaml() {
+    var hadFocus = yamlEl.contains(document.activeElement) ? document.activeElement.getAttribute("data-i") : null;
+    yamlEl.textContent = "";
+    LINES.forEach(function (line, i) {
+      var broken = active !== -1 && BREAKS[active][1] === i;
+      var text = broken ? BREAKS[active][2] : line[0];
+      var li = document.createElement("li");
+      var node;
+      if (line[1]) {
+        node = document.createElement("button");
+        node.type = "button";
+        node.setAttribute("aria-pressed", line[1] === selected ? "true" : "false");
+        node.setAttribute("data-i", i);
+        node.addEventListener("click", function () { show(line[1]); });
+      } else {
+        node = document.createElement("span");
+      }
+      node.className = "yaml__line" + (line[1] ? "" : " yaml__line--plain") + (broken ? " yaml__line--broken" : "");
+      paint(node, text);
+      if (broken) {
+        var tag = document.createElement("span");
+        tag.className = "visually-hidden";
+        tag.textContent = " (changed line)";
+        node.appendChild(tag);
+      }
+      li.appendChild(node);
+      yamlEl.appendChild(li);
+    });
+    if (hadFocus !== null) {
+      var keep = yamlEl.querySelector('[data-i="' + hadFocus + '"]');
+      if (keep) keep.focus();
+    }
+  }
+
+  function setBreak(i) {
+    active = active === i ? -1 : i;
+    Array.prototype.forEach.call(breaksEl.children, function (b, at) {
+      b.setAttribute("aria-pressed", at === active ? "true" : "false");
+    });
+    if (active === -1) {
+      verdictEl.setAttribute("data-state", "ok");
+      verdictEl.textContent = OK_TEXT;
+      detailEl.textContent = "";
+    } else {
+      verdictEl.setAttribute("data-state", "bad");
+      verdictEl.textContent = BREAKS[active][3];
+      detailEl.textContent = BREAKS[active][4];
+      var id = LINES[BREAKS[active][1]][1];
+      if (id) { show(id); return; }
+    }
+    renderYaml();
+  }
+
+  BREAKS.forEach(function (b, i) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.setAttribute("aria-pressed", "false");
+    btn.textContent = b[0];
+    btn.addEventListener("click", function () { setBreak(i); });
+    breaksEl.appendChild(btn);
+  });
+
+  renderYaml();
+})();
+</script>
+</body>
+</html>

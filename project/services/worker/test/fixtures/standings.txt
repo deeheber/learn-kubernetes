@@ -1,0 +1,9 @@
+([{"sections":[
+  {"title":"","headers":{"name":{"properties":{"label":"East Fixture Conference"}}},"data":[
+    {"prop":{},"row":{"team_code":"AAA","name":"Alder Anchors","rank":1,"overall_rank":"2","games_played":"6","points":11,"regulation_wins":"3","non_reg_wins":"1","non_reg_losses":"0","losses":"2","goals_for":"12","goals_against":"14","streak_wl":"1L"}},
+    {"prop":{},"row":{"team_code":"BBB","name":"Birch Bolts","rank":2,"overall_rank":"3","games_played":"6","points":7,"regulation_wins":"2","non_reg_wins":"0","non_reg_losses":"1","losses":"3","goals_for":"9","goals_against":"13","streak_wl":"2L"}}
+  ]},
+  {"title":"","headers":{"name":{"properties":{"label":"West Fixture Conference"}}},"data":[
+    {"prop":{},"row":{"team_code":"CCC","name":"Cedar Comets","rank":1,"overall_rank":"1","games_played":"5","points":12,"regulation_wins":"4","non_reg_wins":"0","non_reg_losses":"0","losses":"1","goals_for":"21","goals_against":"6","streak_wl":"4W"}}
+  ]}
+]}])

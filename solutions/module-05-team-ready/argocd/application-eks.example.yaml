@@ -1,0 +1,45 @@
+# The same Application for an EKS environment. Not used in Module 5.
+#
+# Git holds only what changes with a release: the image digests in
+# project/deploy/staging.yaml. Everything that names your AWS account stays
+# here, in a file you fill in from Terraform outputs and don't commit.
+# Values set here win over the values file.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: scores-staging
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/OWNER/REPO.git
+    targetRevision: main
+    path: project/chart/score-tracker
+    helm:
+      releaseName: scores
+      valueFiles:
+        - ../../deploy/staging.yaml
+      valuesObject:
+        image:
+          api:
+            repository: <account-id>.dkr.ecr.us-west-2.amazonaws.com/score-api
+          worker:
+            repository: <account-id>.dkr.ecr.us-west-2.amazonaws.com/score-worker
+        database:
+          mode: external
+          external:
+            host: <database_host output>
+            secretArn: <database_secret_arn output>
+        notify:
+          mode: sns
+          snsTopicArn: <finals_topic_arn output>
+        gateway:
+          enabled: true
+          className: eks-auto-alb
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: scores
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

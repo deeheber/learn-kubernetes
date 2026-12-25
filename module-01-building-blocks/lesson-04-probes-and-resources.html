@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Probes, requests, and limits · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 1 · Building blocks</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 4</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 1 · Lesson 4</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Probes, requests, and limits</h1>
+    <p>The cluster can't see inside your app. Probes tell it whether the app works. Requests and limits tell it how much room the app needs. Get these wrong and healthy Pods get killed, or sick ones get traffic.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>You can run Pods, give them a name with a Service, and feed them configuration. Lesson 3 left the <code>m1-lab</code> namespace empty. This lesson fills it again, on the same kind cluster.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Say what a failing startup, liveness, or readiness probe causes, and tell them apart from <code>kubectl get pods</code>.</li>
+      <li>Explain the difference between a request and a limit.</li>
+      <li>Say what happens when a container goes over its CPU limit, and over its memory limit.</li>
+      <li>Work out a Pod's QoS class from its manifest.</li>
+      <li>Explain why a Pod can be <code>Pending</code> on a node that looks idle.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#probes">Three probes, three consequences</a></li>
+        <li><a href="#manifest">Write them</a></li>
+        <li><a href="#notready">Running isn't Ready</a></li>
+        <li><a href="#liveness">Fail the liveness probe</a></li>
+        <li><a href="#resources">Requests and limits</a></li>
+        <li><a href="#throttle">Watch a CPU limit bite</a></li>
+        <li><a href="#qos">QoS classes</a></li>
+        <li><a href="#scheduler">How the scheduler uses requests</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="probes">Three probes, three consequences</h2>
+    <p>A probe is a check the kubelet runs against a container: an HTTP request, a TCP connect, or a command. There are <a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">three kinds</a>, and the names matter less than what each one does when it fails.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Probe</th><th>The question</th><th>When it fails</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Probe">Startup</td><td data-label="The question">Has the app finished starting?</td><td data-label="When it fails">The container is killed and restarted. The other two probes wait until this one passes.</td></tr>
+          <tr><td data-label="Probe">Liveness</td><td data-label="The question">Is the app still working?</td><td data-label="When it fails">The container is restarted.</td></tr>
+          <tr><td data-label="Probe">Readiness</td><td data-label="The question">Should it get traffic right now?</td><td data-label="When it fails">The Pod stops receiving Service traffic. Nothing is restarted.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="pull-quote">Liveness failing means restart me. Readiness failing means leave me alone, and don't send me anything.</p>
+
+    <p>Mixing those two up is the classic mistake. If liveness checks something the app depends on, like a database, one database blip restarts every Pod at once, and the restart doesn't fix the database.</p>
+    <p>So this course does it this way: liveness asks only "is this process responsive", and readiness asks "can I do my job right now". The score tracker's api follows that rule. Its <code>/healthz</code> answers if the process is up. Its <code>/readyz</code> answers only if the database does.</p>
+
+    <h2 id="manifest">Write them</h2>
+    <p>Save the next three pieces, in order, as one file named <code>probed.yaml</code>. First, an ordinary Deployment.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · probed.yaml, part 1</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: probed
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: probed
+  template:
+    metadata:
+      labels:
+        app: probed
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.29
+          ports:
+            - name: http
+              containerPort: 80</code></pre>
+    </figure>
+
+    <p>Now the probes. They go under the same container, at the same indent as <code>ports</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · probed.yaml, part 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">          startupProbe:              # has the app finished starting?
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 2
+            failureThreshold: 15     # 15 tries, 2 seconds apart
+          livenessProbe:             # is the app still working?
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          readinessProbe:            # should it get traffic right now?
+            httpGet:
+              path: /ready.txt
+              port: http
+            periodSeconds: 5
+            failureThreshold: 1</code></pre>
+    </figure>
+
+    <ul>
+      <li><strong>Startup</strong> may fail 15 times, 2 seconds apart. That gives a slow app 30 seconds before it's killed, <a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/#define-startup-probes">without making liveness slow</a> for the rest of its life.</li>
+      <li><strong>Liveness</strong> fetches <code>/</code>. Three failures in a row, 5 seconds apart, and the kubelet restarts the container.</li>
+      <li><strong>Readiness</strong> fetches <code>/ready.txt</code>, a file that doesn't exist yet. That's on purpose. One failure is enough to mark the Pod not ready.</li>
+    </ul>
+
+    <p>Last piece: resources for the container, then a Service in the same file. The <code>---</code> line separates two objects.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · probed.yaml, part 3</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: probed
+spec:
+  selector:
+    app: probed
+  ports:
+    - name: http
+      port: 80
+      targetPort: http</code></pre>
+    </figure>
+
+    <h2 id="notready">Running isn't Ready</h2>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f probed.yaml
+kubectl -n m1-lab get deployment probed
+kubectl -n m1-lab get pods -o wide</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f probed.yaml
+deployment.apps/probed created
+service/probed created
+$ kubectl -n m1-lab get deployment probed
+NAME     READY   UP-TO-DATE   AVAILABLE   AGE
+probed   0/2     2            0           15s
+$ kubectl -n m1-lab get pods -o wide
+NAME                      READY   STATUS    RESTARTS   AGE   IP             NODE                   NOMINATED NODE   READINESS GATES
+probed-6f8c9cc485-2wfq5   0/1     Running   0          15s   10.244.0.131   scores-control-plane   &lt;none&gt;           &lt;none&gt;
+probed-6f8c9cc485-dpkts   0/1     Running   0          15s   10.244.0.132   scores-control-plane   &lt;none&gt;           &lt;none&gt;</code></pre>
+      <p class="code-block__note">Real output from a kind cluster running Kubernetes 1.37, 15 seconds after the apply.</p>
+    </figure>
+
+    <p>Look at two columns. <code>STATUS</code> says <code>Running</code>: the container started and hasn't exited. <code>READY</code> says <code>0/1</code>: it isn't passing its readiness probe. The Deployment reports <code>0/2</code>, and a rollout would wait here.</p>
+    <p>Ask one Pod why. Use a Pod name from your own output.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab describe pod &lt;one-pod-name&gt;</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Containers:
+  web:
+... (output trimmed)
+    State:          Running
+      Started:      Thu, 24 Dec 2026 12:59:16 -0800
+    Ready:          False
+    Restart Count:  0
+... (output trimmed)
+    Liveness:     http-get http://:http/ delay=0s timeout=1s period=5s #success=1 #failure=3
+    Readiness:    http-get http://:http/ready.txt delay=0s timeout=1s period=5s #success=1 #failure=1
+    Startup:      http-get http://:http/ delay=0s timeout=1s period=2s #success=1 #failure=15
+... (output trimmed)
+Events:
+  Type     Reason     Age               From               Message
+  ----     ------     ----              ----               -------
+  Normal   Scheduled  15s               default-scheduler  Successfully assigned m1-lab/probed-6f8c9cc485-2wfq5 to scores-control-plane
+  Normal   Pulled     15s               kubelet            spec.containers{web}: Container image "nginx:1.29" already present on machine and can be accessed by the pod
+  Normal   Created    15s               kubelet            spec.containers{web}: Container created
+  Normal   Started    15s               kubelet            spec.containers{web}: Container started
+  Warning  Unhealthy  2s (x4 over 13s)  kubelet            spec.containers{web}: Readiness probe failed: HTTP probe failed with statuscode: 404</code></pre>
+    </figure>
+
+    <p>The three probe lines show what the kubelet is running. The last event is the answer: nginx returned 404 for <code>/ready.txt</code>. Now look at what the Service sees.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab get endpointslices -l kubernetes.io/service-name=probed \
+  -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"  ready="}{.conditions.ready}{"\n"}{end}'</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>10.244.0.132  ready=false
+10.244.0.131  ready=false</code></pre>
+    </figure>
+
+    <p>Both Pods are listed and both are <code>ready=false</code>, so <a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/#readiness-probe">neither gets traffic through the Service</a>. This is how a rolling update protects you. A new Pod that never becomes ready never takes requests.</p>
+
+    <h3>Make one Pod ready</h3>
+    <p>Create the file the probe is looking for, in one Pod only.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab exec &lt;one-pod-name&gt; -- touch /usr/share/nginx/html/ready.txt
+kubectl -n m1-lab get pods -o wide</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab get pods -o wide
+NAME                      READY   STATUS    RESTARTS   AGE   IP             NODE                   NOMINATED NODE   READINESS GATES
+probed-6f8c9cc485-2wfq5   1/1     Running   0          23s   10.244.0.131   scores-control-plane   &lt;none&gt;           &lt;none&gt;
+probed-6f8c9cc485-dpkts   0/1     Running   0          23s   10.244.0.132   scores-control-plane   &lt;none&gt;           &lt;none&gt;</code></pre>
+    </figure>
+
+    <p>Within one probe period that Pod is <code>1/1</code>. Run the EndpointSlice command again:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>10.244.0.132  ready=false
+10.244.0.131  ready=true</code></pre>
+    </figure>
+
+    <p>One address flipped to <code>ready=true</code>. No restart, no new Pod. Readiness is a switch that the app controls, and it can flip back and forth for the Pod's whole life.</p>
+
+    <h2 id="liveness">Fail the liveness probe</h2>
+    <p>Now break the thing liveness checks. Delete the page nginx serves at <code>/</code>, in the Pod you just made ready. Then wait about 20 seconds.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab exec &lt;one-pod-name&gt; -- rm /usr/share/nginx/html/index.html
+kubectl -n m1-lab get pods</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab get pods
+NAME                      READY   STATUS    RESTARTS      AGE
+probed-6f8c9cc485-2wfq5   0/1     Running   1 (13s ago)   48s
+probed-6f8c9cc485-dpkts   0/1     Running   0             48s</code></pre>
+      <p class="code-block__note">Captured 25 seconds after the rm.</p>
+    </figure>
+
+    <p><code>RESTARTS</code> went to 1. Describe the Pod and read what happened.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>    State:          Running
+      Started:      Thu, 24 Dec 2026 12:59:51 -0800
+    Last State:     Terminated
+      Reason:       Completed
+      Exit Code:    0
+      Started:      Thu, 24 Dec 2026 12:59:16 -0800
+      Finished:     Thu, 24 Dec 2026 12:59:51 -0800
+    Ready:          False
+    Restart Count:  1
+... (output trimmed)
+Events:
+  Type     Reason     Age                From               Message
+  ----     ------     ----               ----               -------
+  Normal   Scheduled  48s                default-scheduler  Successfully assigned m1-lab/probed-6f8c9cc485-2wfq5 to scores-control-plane
+  Normal   Pulled     13s (x2 over 48s)  kubelet            spec.containers{web}: Container image "nginx:1.29" already present on machine and can be accessed by the pod
+  Normal   Created    13s (x2 over 48s)  kubelet            spec.containers{web}: Container created
+  Normal   Started    13s (x2 over 48s)  kubelet            spec.containers{web}: Container started
+  Warning  Unhealthy  13s (x3 over 23s)  kubelet            spec.containers{web}: Liveness probe failed: HTTP probe failed with statuscode: 403
+  Normal   Killing    13s                kubelet            spec.containers{web}: Container web failed liveness probe, will be restarted
+  Warning  Unhealthy  13s                kubelet            spec.containers{web}: Readiness probe failed: Get "http://10.244.0.131:80/ready.txt": dial tcp 10.244.0.131:80: connect: connection refused
+  Warning  Unhealthy  0s (x8 over 46s)   kubelet            spec.containers{web}: Readiness probe failed: HTTP probe failed with statuscode: 404</code></pre>
+      <p class="code-block__note">From kubectl describe pod, trimmed to the container state and the events.</p>
+    </figure>
+
+    <p>Three liveness failures with a 403, then <code>Killing</code>: "failed liveness probe, will be restarted". The old container shows under <code>Last State</code>, and it exited with code 0 because nginx shut down cleanly when asked.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Notice what else happened</span>
+      <p>The Pod is back to <code>0/1</code>. A restart gives the container a fresh filesystem from the image, so <code>index.html</code> came back and your <code>ready.txt</code> is gone. Anything written inside a container is lost on restart. Module 2 gives Postgres a volume for this reason.</p>
+    </aside>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>A liveness probe is the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/healthcheck.html">container health check</a> in a task definition: fail it and the service replaces the task. The difference is scale. ECS replaces the whole task. The kubelet restarts one container in place, and the Pod keeps its name and IP.</p>
+      <p>A readiness probe is the <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html">target group health check</a>: fail it and the target stops getting requests. The startup probe's nearest match is the health check's start period.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="resources">Requests and limits</h2>
+    <p>The last part of <code>probed.yaml</code> said how much CPU and memory the container needs. There are two numbers per resource, and they're read by <a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">two different parts of the system</a>.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th></th><th>Request</th><th>Limit</th></tr></thead>
+        <tbody>
+          <tr><td data-label="">Who reads it</td><td data-label="Request">The scheduler, when it picks a node.</td><td data-label="Limit">The kubelet and the kernel, while the container runs.</td></tr>
+          <tr><td data-label="">What it means</td><td data-label="Request">Set this much aside for me.</td><td data-label="Limit">Never let me use more than this.</td></tr>
+          <tr><td data-label="">Going over it</td><td data-label="Request">Allowed, if the node has spare.</td><td data-label="Limit">CPU is throttled. Memory gets the container killed.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The units: <code>50m</code> is 50 millicpu, a twentieth of one CPU. <code>64Mi</code> is 64 mebibytes. If you set a limit and no request, Kubernetes <a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#requests-and-limits">copies the limit into the request</a>.</p>
+    <p>CPU and memory fail differently because of what they are. CPU can be handed out in slices, so going over means waiting. Memory can't be taken back from a process, so <a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#how-pods-with-resource-limits-are-run">the kernel ends the process</a> instead.</p>
+
+    <h2 id="throttle">Watch a CPU limit bite</h2>
+    <p>Save this as <code>throttled.yaml</code>. It runs one worker that wants a whole CPU, inside a limit of a tenth of one.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · throttled.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Pod
+metadata:
+  name: throttled
+spec:
+  containers:
+    - name: stress
+      image: polinux/stress:1.0.4
+      command: ["stress"]
+      args: ["--cpu", "1"]       # one worker that wants a whole CPU
+      resources:
+        requests:
+          cpu: 100m
+          memory: 32Mi
+        limits:
+          cpu: 100m              # a tenth of one CPU
+          memory: 32Mi</code></pre>
+    </figure>
+
+    <p>Apply it and give it 30 seconds to run. Then read two files the kernel keeps for the container.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f throttled.yaml
+kubectl -n m1-lab exec throttled -- cat /sys/fs/cgroup/cpu.max
+kubectl -n m1-lab exec throttled -- cat /sys/fs/cgroup/cpu.stat</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f throttled.yaml
+pod/throttled created</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab exec throttled -- cat /sys/fs/cgroup/cpu.max
+10000 100000
+$ kubectl -n m1-lab exec throttled -- cat /sys/fs/cgroup/cpu.stat
+usage_usec 3069544
+user_usec 3037150
+system_usec 32393
+nice_usec 0
+nr_periods 307
+nr_throttled 290
+throttled_usec 22160140
+nr_bursts 0
+burst_usec 0</code></pre>
+    </figure>
+
+    <p>Your <code>100m</code> became <a href="https://docs.kernel.org/admin-guide/cgroup-v2.html#cpu-interface-files"><code>cpu.max</code></a> of <code>10000 100000</code>: 10,000 microseconds of CPU in every 100,000. A tenth, as asked.</p>
+    <p>The second file shows the cost. Out of 307 periods, the container hit its ceiling in 290 and was made to wait. The Pod is <code>Running</code>, never restarts, and shows no error anywhere. It's just slow.</p>
+    <p>That's why a CPU limit set too low is hard to spot, and why <code>probed.yaml</code> sets a CPU request and no CPU limit.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">The memory version</span>
+      <p>Going over a memory limit isn't quiet. The kernel kills the container and you see <code>OOMKilled</code>. You'll cause that on purpose in Lesson 5, so it isn't repeated here.</p>
+    </aside>
+
+    <h2 id="qos">QoS classes</h2>
+    <p>From the requests and limits you set, Kubernetes puts every Pod in one of <a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/">three Quality of Service classes</a>. You never write the class. Start one more Pod with no resources at all, then list all three kinds.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab run plain --image=busybox:1.37 --restart=Never -- sleep 3600
+kubectl -n m1-lab get pods -o custom-columns=NAME:.metadata.name,QOS:.status.qosClass</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab run plain --image=busybox:1.37 --restart=Never -- sleep 3600
+pod/plain created
+$ kubectl -n m1-lab get pods -o custom-columns=NAME:.metadata.name,QOS:.status.qosClass
+NAME                      QOS
+plain                     BestEffort
+probed-6f8c9cc485-2wfq5   Burstable
+probed-6f8c9cc485-dpkts   Burstable
+throttled                 Guaranteed</code></pre>
+    </figure>
+
+    <p>Work out which rule gave each Pod its class, then check yourself with the explorer.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="qos-title">
+      <p class="tool-frame__title">
+        <span id="qos-title">Requests, limits, and what follows</span>
+        <span class="tag">Explorer, for a Pod with one container</span>
+      </p>
+
+      <p id="qos-cpu-label"><strong>CPU</strong></p>
+      <div class="btn-row" role="group" aria-labelledby="qos-cpu-label" id="qos-cpu"></div>
+      <p id="qos-mem-label"><strong>Memory</strong></p>
+      <div class="btn-row" role="group" aria-labelledby="qos-mem-label" id="qos-mem"></div>
+
+      <div class="readout">
+        <span><strong id="qos-class">BestEffort</strong>QoS class</span>
+      </div>
+      <ul class="event-log" id="qos-facts" aria-label="What follows from these settings"></ul>
+      <p class="tool-frame__status" id="qos-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>The class matters when a node runs short of memory. Then the kubelet starts evicting Pods, and <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction">Pods using more than they requested go first</a>. A <code>BestEffort</code> Pod requested nothing, so it's always over.</p>
+    <p>The practical rule this course follows: always set a memory request and a memory limit, always set a CPU request, and add a CPU limit only when you have a reason to cap a workload.</p>
+
+    <h2 id="scheduler">How the scheduler uses requests</h2>
+    <p>The scheduler places a Pod by <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/#kube-scheduler-implementation">filtering out nodes that can't fit its requests</a>, then scoring the rest. It works from what Pods asked for. Ask the node for its totals.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl describe node scores-control-plane</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Allocatable:
+  cpu:                10
+... (output trimmed)
+  memory:             15970Mi
+  pods:               110
+... (output trimmed)
+Non-terminated Pods:          (36 in total)
+  Namespace                   Name                                            CPU Requests  CPU Limits  Memory Requests  Memory Limits  Age
+  ---------                   ----                                            ------------  ----------  ---------------  -------------  ---
+... (output trimmed)
+  m1-lab                      plain                                           0 (0%)        0 (0%)      0 (0%)           0 (0%)         31s
+  m1-lab                      probed-6f8c9cc485-2wfq5                         50m (0%)      0 (0%)      64Mi (0%)        128Mi (0%)     80s
+  m1-lab                      probed-6f8c9cc485-dpkts                         50m (0%)      0 (0%)      64Mi (0%)        128Mi (0%)     80s
+  m1-lab                      throttled                                       100m (1%)     100m (1%)   32Mi (0%)        32Mi (0%)      31s
+... (output trimmed)
+Allocated resources:
+  (Total limits may be over 100 percent, i.e., overcommitted.)
+  Resource           Requests      Limits
+  --------           --------      ------
+  cpu                2500m (25%)   100m (1%)
+  memory             2762Mi (17%)  4852Mi (30%)</code></pre>
+      <p class="code-block__note">This cluster had other workloads running when the output was captured, so your totals will be lower.</p>
+    </figure>
+
+    <p><code>Allocatable</code> is what the node can give to Pods. <code>Allocated resources</code> is the sum of every Pod's requests. A new Pod fits only if its requests fit in the gap between the two.</p>
+    <p>Actual usage isn't in that sum. A node can be idle and full at the same time, if its Pods requested a lot and use little. That's the Pod stuck in <code>Pending</code> on a quiet cluster, and you'll build one in Lesson 5.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>You already set these, under other names, in <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">task definition parameters</a>. Container <code>memory</code> is a hard limit that kills the container, like <code>limits.memory</code>. <code>memoryReservation</code> is the soft number, like <code>requests.memory</code>.</p>
+      <p>CPU is where it differs. Container-level <code>cpu</code> on EC2 is a relative share, closest to <code>requests.cpu</code>. Task-level <code>cpu</code> is a hard ceiling, closest to <code>limits.cpu</code>. There's no ECS equivalent of a QoS class.</p>
+    </aside>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up</span>
+      <p>The <code>throttled</code> Pod is burning CPU for nothing. Delete this lesson's objects and keep the namespace for Lesson 5.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete -f probed.yaml -f throttled.yaml
+kubectl -n m1-lab delete pod plain --now</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab delete -f probed.yaml -f throttled.yaml
+deployment.apps "probed" deleted from m1-lab namespace
+service "probed" deleted from m1-lab namespace
+pod "throttled" deleted from m1-lab namespace
+$ kubectl -n m1-lab delete pod plain --now
+pod "plain" deleted from m1-lab namespace</code></pre>
+    </figure>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. A Pod shows <code>Running</code>, <code>0/1</code> ready, and zero restarts. Its Service sends it nothing. Which probe is failing?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>Liveness. The kubelet has given up on it.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Readiness. The container is left running and taken out of Service traffic.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Startup. The container is still being created.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. A failing liveness or startup probe would show up as restarts." data-wrong="Not quite. Look at the restart count. Which probe never restarts anything?"></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. A container has a CPU limit and a memory limit. It tries to go over both. What happens?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>It's killed for either one.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>It's throttled for either one.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>CPU is throttled, so it runs slower. Memory gets it killed, and you see <code>OOMKilled</code>.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. CPU can be made to wait. Memory can't be taken back." data-wrong="Not quite. Think about which of the two can be handed out in slices."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. A node has 4 CPUs allocatable. Its Pods request 3.5 CPUs in total and are using 0.4. You create a Pod that requests 1 CPU. What happens?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>It stays <code>Pending</code>. The scheduler counts requests, and only 0.5 CPU is unrequested.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>It runs. The node is nearly idle.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>It runs, and another Pod is evicted to make room.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Idle and full at the same time. Requests are promises, and the node has promised 3.5 of 4." data-wrong="Not quite. Look again at what the Allocated resources table adds up."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"What's the difference between a liveness probe and a readiness probe, and what would you point each one at?" Answer in under a minute, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Startup failing or liveness failing restarts the container. Readiness failing only removes the Pod from Service traffic.</li>
+      <li><code>Running</code> means the container hasn't exited. <code>READY 1/1</code> means it passes readiness. They're different columns for a reason.</li>
+      <li>Requests are for the scheduler. Limits are enforced while the container runs.</li>
+      <li>Over a CPU limit: throttled, with no error. Over a memory limit: killed, with <code>OOMKilled</code>.</li>
+      <li>QoS class follows from requests and limits: <code>Guaranteed</code>, <code>Burstable</code>, or <code>BestEffort</code>.</li>
+      <li>The scheduler fits Pods by their requests, never by what the node is using.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m1-l4" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (10)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, Readiness, and Startup Probes</a>. The Kubernetes Authors, kubernetes.io. What each probe is for and what a failure causes.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/">Configure Liveness, Readiness and Startup Probes</a>. The Kubernetes Authors, kubernetes.io. Probe fields, and startup probes for slow containers.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. The Kubernetes Authors, kubernetes.io. Requests, limits, units, throttling, and OOM kills.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/">Pod Quality of Service Classes</a>. The Kubernetes Authors, kubernetes.io. The rules for each class.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/">Node-pressure Eviction</a>. The Kubernetes Authors, kubernetes.io. Which Pods are evicted first.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/">Kubernetes Scheduler</a>. The Kubernetes Authors, kubernetes.io. Filtering and scoring nodes.</li>
+        <li><a href="https://docs.kernel.org/admin-guide/cgroup-v2.html">Control Group v2</a>. The Linux kernel documentation, docs.kernel.org. The <code>cpu.max</code> and <code>cpu.stat</code> files.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/healthcheck.html">Container health checks</a>. Amazon Web Services, ECS Developer Guide. What an unhealthy container causes in a service.</li>
+        <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html">Health checks for target groups</a>. Amazon Web Services, Application Load Balancers guide. Routing only to healthy targets.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">Task definition parameters</a>. Amazon Web Services, ECS Developer Guide. cpu, memory, and memoryReservation.</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-03-config-and-labels.html">← ConfigMaps, Secrets, namespaces, and labels</a>
+      <a class="btn" href="lesson-05-break-and-fix.html">Break and fix: four ways a Pod fails →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+
+  var CHOICES = [
+    { key: "none", text: "Nothing set" },
+    { key: "req", text: "Request only" },
+    { key: "lim", text: "Limit only" },
+    { key: "lt", text: "Request below limit" },
+    { key: "eq", text: "Request equals limit" }
+  ];
+  var state = { cpu: "none", mem: "none" };
+
+  function group(id, res) {
+    var box = el(id);
+    CHOICES.forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn";
+      b.textContent = c.text;
+      b.setAttribute("data-key", c.key);
+      b.addEventListener("click", function () { state[res] = c.key; render(); });
+      box.appendChild(b);
+    });
+  }
+
+  function hasLimit(k) { return k === "lim" || k === "lt" || k === "eq"; }
+  function hasRequest(k) { return k !== "none"; }
+  function pinned(k) { return k === "lim" || k === "eq"; }
+
+  function render() {
+    ["cpu", "mem"].forEach(function (res) {
+      Array.prototype.forEach.call(el("qos-" + res).children, function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-key") === state[res] ? "true" : "false");
+      });
+    });
+
+    var cls;
+    if (state.cpu === "none" && state.mem === "none") cls = "BestEffort";
+    else if (pinned(state.cpu) && pinned(state.mem)) cls = "Guaranteed";
+    else cls = "Burstable";
+    el("qos-class").textContent = cls;
+
+    var facts = [];
+    if (state.cpu === "lim") facts.push("cpu      limit only: the request is copied from the limit");
+    if (state.mem === "lim") facts.push("memory   limit only: the request is copied from the limit");
+    facts.push("schedule " + (hasRequest(state.cpu) || hasRequest(state.mem)
+      ? "the scheduler sets aside the requested " + [hasRequest(state.cpu) ? "CPU" : "", hasRequest(state.mem) ? "memory" : ""].filter(Boolean).join(" and ") + " on a node"
+      : "the scheduler sets nothing aside; the Pod fits on any node"));
+    facts.push("cpu      " + (hasLimit(state.cpu)
+      ? "throttled at the limit, with no error and no restart"
+      : "no ceiling; it can use whatever CPU the node has spare"));
+    facts.push("memory   " + (hasLimit(state.mem)
+      ? "killed (OOMKilled) if it goes over the limit"
+      : "no ceiling; it can grow until the node itself runs short"));
+    var log = el("qos-facts");
+    log.textContent = "";
+    facts.forEach(function (f) {
+      var li = document.createElement("li");
+      li.textContent = f;
+      log.appendChild(li);
+    });
+
+    var msg;
+    if (cls === "BestEffort") msg = "BestEffort: no requests and no limits anywhere. First in line for eviction when the node runs short.";
+    else if (cls === "Guaranteed") msg = "Guaranteed: CPU and memory both have a limit, and each request equals its limit. Last in line for eviction.";
+    else msg = "Burstable: something is set, but it doesn't meet the Guaranteed rule for both CPU and memory.";
+    el("qos-msg").textContent = msg;
+  }
+
+  group("qos-cpu", "cpu");
+  group("qos-mem", "mem");
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

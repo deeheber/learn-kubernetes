@@ -1,0 +1,26 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# Cluster and app secrets
+kubeconfig
+*.kubeconfig
+.env
+values.local.yaml
+
+# Private tutor notes and local tooling
+TUTOR_CONTEXT.md
+.claude/launch.json
+.claude/settings.local.json
+node_modules/
+.DS_Store
+.env.local
+backend.hcl
+.terraform.lock.hcl.bak
+.generated/
+values-staging.yaml
+values-prod.yaml
+.captures/

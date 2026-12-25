@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meet the score tracker and build its images · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 2 · The project on raw manifests</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 1</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 2 · Lesson 1</span>
+      <span class="tag">35 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Meet the score tracker and build its images</h1>
+    <p>Module 1 used throwaway examples. From here on, everything you write runs one real app: a hockey score tracker with a web page, two scheduled jobs, and a database.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>You know the building blocks, and you've broken a Pod four ways and fixed it. Your kind cluster named <code>scores</code> is still running. This lesson doesn't write a manifest yet. It gets the app's two images onto the cluster's node so the next four lessons have something to run.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Name each part of the score tracker and the Kubernetes object that will run it.</li>
+      <li>Explain how the app supports a new league with one code module and one ConfigMap.</li>
+      <li>Build versioned images and load them into kind.</li>
+      <li>Answer "why don't you deploy <code>latest</code>?" with three concrete reasons.</li>
+      <li>Predict a container's <code>imagePullPolicy</code> from its image tag.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#app">What the app does</a></li>
+        <li><a href="#parts">The parts, and what runs each one</a></li>
+        <li><a href="#league">One league, one module, one ConfigMap</a></li>
+        <li><a href="#dockerfile">Read the Dockerfile</a></li>
+        <li><a href="#build">Build versioned images</a></li>
+        <li><a href="#load">Load them into kind</a></li>
+        <li><a href="#policy">Why the pull policy matters</a></li>
+        <li><a href="#prove">Prove the image runs</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="app">What the app does</h2>
+    <p>The score tracker follows the PWHL, the Professional Women's Hockey League. It keeps recent results, upcoming games, and the standings, and shows them on one page. It also writes an alert when a team you follow finishes a game. The course follows the Seattle Torrent.</p>
+    <p>The data comes from the feed that the league's own website uses. It's free and it's live, so the project runs on real scores. It's also undocumented, so the app reads every field defensively and the course polls it gently, a few times a day.</p>
+    <p>The app code is already written and tested. It lives in <code>project/services/</code>. Your job in this course is everything around it: images, manifests, a chart, a cluster, and a pipeline.</p>
+
+    <h2 id="parts">The parts, and what runs each one</h2>
+    <p>There are three moving parts and one outside dependency. Data flows one way.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>League feed</strong> Outside the cluster. Answers over HTTPS and needs an access key.<span class="chain__owns">read by the worker</span></li>
+        <li><strong>worker</strong> One image, two jobs. <code>JOB=scores</code> stores games and writes alerts. <code>JOB=standings</code> stores the table.<span class="chain__owns">writes to Postgres</span></li>
+        <li><strong>Postgres</strong> Two tables, <code>games</code> and <code>standings</code>. The only place state lives.<span class="chain__owns">read by the api</span></li>
+        <li><strong>api</strong> Two copies of a small web server on port 8080. Serves the page and JSON.<span class="chain__owns">reached through a Gateway</span></li>
+      </ol>
+      <figcaption class="figure__caption">Read it left to right. The worker is the only part that talks to the outside world, and the api is the only part the outside world talks to. Nothing calls the worker. It runs on a schedule.</figcaption>
+    </figure>
+
+    <p>Each part maps onto one kind of Kubernetes object. You'll write them in this order.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Part</th><th>Kubernetes object</th><th>Lesson</th><th>What you'd reach for in ECS</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Part">Postgres</td><td data-label="Kubernetes object">StatefulSet, headless Service, PersistentVolumeClaim, Secret</td><td data-label="Lesson">2</td><td data-label="In ECS">RDS. The course moves the database there in Module 4.</td></tr>
+          <tr><td data-label="Part">api</td><td data-label="Kubernetes object">Deployment, Service, ConfigMaps, Gateway, HTTPRoute</td><td data-label="Lesson">3</td><td data-label="In ECS">A service behind an ALB</td></tr>
+          <tr><td data-label="Part">worker</td><td data-label="Kubernetes object">Two CronJobs, a Secret for the feed key</td><td data-label="Lesson">4</td><td data-label="In ECS">Scheduled tasks</td></tr>
+          <tr><td data-label="Part">Alerts</td><td data-label="Kubernetes object">A setting, <code>NOTIFY_MODE</code>. On your laptop the worker logs the alert. On EKS it publishes to SNS.</td><td data-label="Lesson">4, then Module 4</td><td data-label="In ECS">The same SNS topic</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="lesson__body">
+    <p>The api has four routes worth knowing now, because the probes in Lesson 3 depend on them.</p>
+    <ul>
+      <li><code>/</code> is the page, rendered on the server.</li>
+      <li><code>/api/games</code> and <code>/api/standings</code> return the same data as JSON.</li>
+      <li><code>/healthz</code> answers 200 if the process is up. It never touches the database.</li>
+      <li><code>/readyz</code> answers 200 only if the database answers a query.</li>
+    </ul>
+
+    <h2 id="league">One league, one module, one ConfigMap</h2>
+    <p>The worker doesn't know about hockey. It knows about a small contract that any league's data source has to meet. Open <code>project/services/worker/src/types.ts</code> and find it.</p>
+
+    <figure class="code-block" data-lang="typescript">
+      <header class="code-block__header">
+        <span class="code-block__lang">typescript · worker/src/types.ts</span>
+      </header>
+      <pre><code class="language-typescript">/** One league's data source. Adding a league means adding one of these and one ConfigMap. */
+export interface LeagueFetcher {
+  fetchGames(opts: { daysBack: number; daysAhead: number }): Promise&lt;Game[]&gt;;
+  fetchStandings(): Promise&lt;Standing[]&gt;;
+}</code></pre>
+    </figure>
+
+    <p>The PWHL version is <code>worker/src/leagues/pwhl.ts</code>. A registry in <code>leagues/index.ts</code> picks a fetcher by name, and the name comes from an environment variable called <code>LEAGUE</code>.</p>
+
+    <figure class="code-block" data-lang="typescript">
+      <header class="code-block__header">
+        <span class="code-block__lang">typescript · worker/src/leagues/index.ts</span>
+      </header>
+      <pre><code class="language-typescript">/** To add a league: write its fetcher module, then register it here. */
+const leagues: Record&lt;string, (cfg: Config) =&gt; LeagueFetcher&gt; = {
+  pwhl,
+};</code></pre>
+    </figure>
+
+    <p>Everything else that's specific to a league is configuration: the feed's address, the league's code in that feed, and how to send alerts. In Lesson 3 you'll put those in a ConfigMap named <code>league-pwhl</code>. Here's a preview of its data.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · preview, you'll write this in Lesson 3</span>
+      </header>
+      <pre><code class="language-yaml">data:
+  FEED_BASE_URL: https://lscluster.hockeytech.com/feed/index.php
+  FEED_CLIENT_CODE: pwhl
+  FEED_LEAGUE_ID: "1"
+  NOTIFY_MODE: log</code></pre>
+    </figure>
+
+    <p>The app is designed around that split. Code that changes rarely goes in the image. Settings that differ per league or per environment go in a <a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMap, which keeps configuration separate from the image</a>. The one secret value, the feed's access key, goes in a Secret and never in a file.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>This is the split you already make between the image and the <code>environment</code> and <code>secrets</code> blocks of a <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">task definition</a>. The difference is that a ConfigMap is its own object. Several workloads can read the same one, which is how the api and the worker will share their database settings.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="dockerfile">Read the Dockerfile</h2>
+    <p>Both services use the same short Dockerfile. Open <code>project/services/api/Dockerfile</code>.</p>
+
+    <figure class="code-block" data-lang="docker">
+      <header class="code-block__header">
+        <span class="code-block__lang">dockerfile · project/services/api/Dockerfile</span>
+      </header>
+      <pre><code class="language-docker">FROM node:24-alpine
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY src ./src
+
+# The image's built-in unprivileged user.
+USER node
+CMD ["node", "src/main.ts"]</code></pre>
+    </figure>
+
+    <p>Four things here matter later in the course.</p>
+    <ul>
+      <li><strong>Dependencies are copied before the source.</strong> Docker <a href="https://docs.docker.com/build/cache/">reuses a cached layer until something it depends on changes</a>, and every layer after a change is rebuilt. With this order, editing a file in <code>src</code> doesn't reinstall packages.</li>
+      <li><strong><code>--omit=dev</code></strong> leaves the test and type-checking packages out of the image. A <code>.dockerignore</code> file next to the Dockerfile keeps <code>node_modules</code> and <code>test</code> out of the build as well.</li>
+      <li><strong><code>USER node</code></strong> means the process doesn't run as root. Lesson 3 adds a <code>securityContext</code> that makes the cluster enforce that.</li>
+      <li><strong>There's no build step.</strong> The command runs <code>src/main.ts</code> directly, because current Node versions can <a href="https://nodejs.org/api/typescript.html">run TypeScript files by stripping the types</a>. The source in the image is the source you read.</li>
+    </ul>
+
+    <h2 id="build">Build versioned images</h2>
+    <p>Build both images from <code>project/services</code>. The tag is the version from each service's <code>package.json</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">cd project/services
+docker build -t score-api:0.1.0 api
+docker build -t score-worker:0.1.0 worker
+docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep score-</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>score-api:0.1.0 265MB
+score-worker:0.1.0 267MB</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24 with Docker Desktop 29.10. Your sizes may differ a little.</p>
+    </figure>
+
+    <h3>Never <code>latest</code>, and why</h3>
+    <p>This course gives every image a version and never deploys <code>latest</code>. There are three reasons, and each one is a thing that goes wrong in practice.</p>
+    <ol>
+      <li><strong>You can't tell what's running.</strong> The Kubernetes docs warn that with <code>:latest</code> it's <a href="https://kubernetes.io/docs/concepts/containers/images/">harder to track which version is running and harder to roll back</a>. A rollback needs an older tag to point at.</li>
+      <li><strong>A rollout needs a change.</strong> A Deployment starts a rollout <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">only when its Pod template changes</a>. If you push new code under the same tag, the template is identical and nothing rolls.</li>
+      <li><strong>The pull policy changes under you.</strong> The tag decides the default <code>imagePullPolicy</code>, and on kind that default decides whether your Pod starts at all. That's the next two sections.</li>
+    </ol>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>Same rule, same reason. A task definition's <code>image</code> field names one image, and you get repeatable deployments by pointing it at a specific tag or digest in <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/what-is-ecr.html">Amazon ECR</a>. ECR can enforce the rule for you with <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">immutable tags</a>, which reject a push that would overwrite an existing tag. The course turns that on in Module 4.</p>
+    </aside>
+
+    <h2 id="load">Load them into kind</h2>
+    <p>In ECS your next step would be a push to ECR. There's no registry here. Your kind node is a container with its own image store, separate from Docker Desktop's, so an image you just built isn't visible to it yet.</p>
+    <p>kind has a command for this. It <a href="https://kind.sigs.k8s.io/docs/user/quick-start/">copies a local image onto the cluster's nodes</a>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kind load docker-image score-api:0.1.0 score-worker:0.1.0 --name scores</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Image: "score-api:0.1.0" with ID "sha256:c3ada1..." not yet present on node "scores-control-plane", loading...
+Image: "score-worker:0.1.0" with ID "sha256:a16391..." not yet present on node "scores-control-plane", loading...</code></pre>
+      <p class="code-block__note">From the course's test run. The IDs are shortened here, and yours will be different.</p>
+    </figure>
+
+    <p>Check from the node's side. The kind docs suggest <code>crictl</code>, the container runtime's own command line, run inside the node container.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">docker exec scores-control-plane crictl images | grep -E 'IMAGE|score'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>IMAGE                                           TAG                  IMAGE ID            SIZE
+docker.io/library/score-api                     0.1.0                831d53fe44cfc       65.5MB
+docker.io/library/score-worker                  0.1.0                02ee7c6177212       65.7MB</code></pre>
+      <p class="code-block__note">Real output from the course's cluster. Don't compare the size column with Docker Desktop's. What matters is that both tags are on the node.</p>
+    </figure>
+
+    <p>Look at the image name the node recorded: <code>docker.io/library/score-api</code>. A name with no registry in front is <a href="https://kubernetes.io/docs/concepts/containers/images/">treated as a Docker Hub image</a>. There's no such image on Docker Hub. Keep that in mind for the next section.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ You'll do this again</span>
+      <p>The image store belongs to the node. If you delete the cluster and create a new one, the images are gone and you load them again. Every new version you build needs its own <code>kind load</code> too.</p>
+    </aside>
+
+    <h2 id="policy">Why the pull policy matters</h2>
+    <p>When the kubelet starts a container, <code>imagePullPolicy</code> tells it whether to ask a registry first. If you leave the field out, Kubernetes <a href="https://kubernetes.io/docs/concepts/containers/images/">fills it in from the tag</a> when the object is created:</p>
+    <ul>
+      <li>A tag that isn't <code>latest</code>, such as <code>0.1.0</code>, gets <code>IfNotPresent</code>. The node uses its local copy and pulls only if it has none.</li>
+      <li>The tag <code>latest</code>, or no tag at all, gets <code>Always</code>. The kubelet asks the registry every time.</li>
+    </ul>
+    <p>On kind, <code>Always</code> is fatal for a loaded image. The kubelet goes to Docker Hub, finds nothing, and the Pod never starts, even though a working copy is on the node. Try the combinations before you run the real thing.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="pp-title">
+      <p class="tool-frame__title">
+        <span id="pp-title">Pull policy predictor</span>
+        <span class="tag">Simulation, rules from the Kubernetes docs</span>
+      </p>
+
+      <p><strong>Image in the manifest</strong></p>
+      <div class="btn-row" role="group" aria-label="Image in the manifest" id="pp-tag">
+        <button class="btn" type="button" data-value="versioned" aria-pressed="true">score-api:0.1.0</button>
+        <button class="btn" type="button" data-value="latest" aria-pressed="false">score-api:latest</button>
+        <button class="btn" type="button" data-value="none" aria-pressed="false">score-api (no tag)</button>
+      </div>
+
+      <p><strong>imagePullPolicy in the manifest</strong></p>
+      <div class="btn-row" role="group" aria-label="imagePullPolicy in the manifest" id="pp-set">
+        <button class="btn" type="button" data-value="unset" aria-pressed="true">left out</button>
+        <button class="btn" type="button" data-value="IfNotPresent" aria-pressed="false">IfNotPresent</button>
+        <button class="btn" type="button" data-value="Always" aria-pressed="false">Always</button>
+        <button class="btn" type="button" data-value="Never" aria-pressed="false">Never</button>
+      </div>
+
+      <p><strong>Did you run <code>kind load</code> for this tag?</strong></p>
+      <div class="btn-row" role="group" aria-label="Is the image on the node" id="pp-node">
+        <button class="btn" type="button" data-value="yes" aria-pressed="true">Yes, it's on the node</button>
+        <button class="btn" type="button" data-value="no" aria-pressed="false">No</button>
+      </div>
+
+      <div class="readout">
+        <span><strong id="pp-policy">IfNotPresent</strong>effective imagePullPolicy</span>
+        <span><strong id="pp-result">✓ Starts</strong>on your kind cluster</span>
+      </div>
+      <p class="tool-frame__status" id="pp-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Every combination that starts a container needs the image on the node, and <code>Always</code> never starts one. The course's manifests leave <code>imagePullPolicy</code> out and rely on a versioned tag, so the same file works on kind and on EKS, where the image comes from ECR.</p>
+
+    <h2 id="prove">Prove the image runs</h2>
+    <p>Start one Pod from the api image. It has no configuration yet, so it's going to fail. That's expected. You want to see the app's own complaint, which proves the node found the image and ran it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl run image-check --image=score-api:0.1.0 --restart=Never
+kubectl get pod image-check
+kubectl logs image-check</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod/image-check created
+NAME          READY   STATUS   RESTARTS   AGE
+image-check   0/1     Error    0          5s
+missing required setting LEAGUE</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p><code>Error</code> with that log line is a pass. The image was found, the container started, and the api refused to run without knowing its league. You'll give it that setting in Lesson 3.</p>
+
+    <h3>Now see the failure you avoided</h3>
+    <p>Run the same image again and force the policy that <code>latest</code> would have given you.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl run pull-always --image=score-api:0.1.0 --image-pull-policy=Always --restart=Never
+kubectl get pod pull-always
+kubectl describe pod pull-always</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, trimmed to the status and the kubelet's events</span>
+      </header>
+      <pre><code>NAME          READY   STATUS         RESTARTS   AGE
+pull-always   0/1     ErrImagePull   0          12s
+
+  Normal   Pulling    11s   kubelet   spec.containers{pull-always}: Pulling image "score-api:0.1.0"
+  Warning  Failed     11s   kubelet   spec.containers{pull-always}: Failed to pull image "score-api:0.1.0": failed to pull and unpack image "docker.io/library/score-api:0.1.0": failed to resolve reference "docker.io/library/score-api:0.1.0": pull access denied, repository does not exist or may require authorization: server message: insufficient_scope: authorization failed
+  Warning  Failed     11s   kubelet   spec.containers{pull-always}: Error: ErrImagePull
+  Normal   BackOff    10s   kubelet   spec.containers{pull-always}: Back-off pulling image "score-api:0.1.0"
+  Warning  Failed     10s   kubelet   spec.containers{pull-always}: Error: ImagePullBackOff</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>Same image, same node, and it can't start. The kubelet went to <code>docker.io/library/score-api</code> because the policy told it to, and Docker Hub said no. You met <code>ImagePullBackOff</code> in Module 1. This is one more way to get there, and it's the one people hit on their first day with kind.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up</span>
+      <p>Delete both test Pods: <code>kubectl delete pod image-check pull-always</code>. They're in the <code>default</code> namespace. The project gets its own namespace in the next lesson.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">One thing to remember for Module 4</span>
+      <p>Your Mac builds arm64 images, and that's fine for a kind node running on the same Mac. The EKS nodes in this course are amd64, so Module 4 builds each image for both architectures before it pushes.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="c">
+        <legend>1. A manifest says <code>image: score-api:latest</code> and leaves <code>imagePullPolicy</code> out. You loaded that image into kind. What happens?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>The Pod starts, because the image is already on the node.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>The Pod starts, and Kubernetes pulls a newer copy in the background.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>The policy defaults to <code>Always</code>, the kubelet asks Docker Hub, and the Pod ends up in <code>ImagePullBackOff</code>.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The tag picked the policy, and the policy sent the kubelet to a registry that doesn't have the image." data-wrong="Not quite. Set the predictor to latest with the policy left out and read the result."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. You fix a bug, rebuild as <code>score-api:0.1.0</code> again, and run <code>kind load</code>. The manifest is unchanged, so you apply it again. Why are the old Pods still running the old code?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The Pod template didn't change, so the Deployment has nothing to roll out.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>kind refuses to overwrite a tag that's already loaded.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The Deployment waits for the liveness probe to fail before it replaces a Pod.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. A new version gets a new tag, and the new tag is the change that starts the rollout." data-wrong="Not quite. Look back at the second reason under Never latest."></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>3. The team wants to add a second league. What has to change?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>A second copy of the worker's code, with its own Dockerfile and image.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>One fetcher module registered in the worker, and one ConfigMap with that league's settings.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Only a ConfigMap. The worker works out the feed format by itself.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Code that knows the feed's shape goes in the image. Everything else is configuration." data-wrong="Not quite. Reread the LeagueFetcher contract and the registry under it."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Walk me through how an image gets from your laptop to a running container, on kind and then on a real cluster." Answer in under a minute, without notes. Cover the tag, where the image is stored, and what decides whether the kubelet pulls. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>The score tracker is a worker that writes, a database that holds, and an api that reads. Each maps to one kind of workload object.</li>
+      <li>A league is one fetcher module in the image plus one ConfigMap. Secrets stay out of both.</li>
+      <li>Every image gets a version. <code>latest</code> hides what's running, gives a rollout nothing to act on, and changes the pull policy.</li>
+      <li><code>kind load docker-image</code> stands in for a registry push. It copies the image onto the node.</li>
+      <li>A versioned tag defaults to <code>IfNotPresent</code>. <code>latest</code> or no tag defaults to <code>Always</code>, which fails for an image that exists only on the node.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m2-l1" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (8)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. Image names, the default pull policy for each kind of tag, and the warning about <code>:latest</code>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. A rollout starts only when the Pod template changes.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. Keeping configuration apart from the image.</li>
+        <li><a href="https://kind.sigs.k8s.io/docs/user/quick-start/">Quick Start</a>. The kind Authors, kind.sigs.k8s.io. Loading an image into a cluster, and checking a node with <code>crictl</code>.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">Amazon ECS task definition parameters for Fargate</a>. Amazon Web Services, ECS Developer Guide. The <code>image</code>, <code>environment</code>, and <code>secrets</code> fields.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. Amazon Web Services, ECR User Guide. Immutable tags.</li>
+        <li><a href="https://docs.docker.com/build/cache/">Docker build cache</a>. Docker Inc., docs.docker.com. Why the order of instructions decides what gets rebuilt.</li>
+        <li><a href="https://nodejs.org/api/typescript.html">Modules: TypeScript</a>. Node.js contributors, nodejs.org. Running TypeScript files with type stripping.</li>
+      </ul>
+      <p>Also linked: <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/what-is-ecr.html">What is Amazon ECR</a> (docs.aws.amazon.com). App behaviour is described from the code in <code>project/services</code>. Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-01-building-blocks/lesson-05-break-and-fix.html">← Break and fix: four ways a Pod fails</a>
+      <a class="btn" href="lesson-02-postgres-statefulset.html">Postgres with a StatefulSet and a volume →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-docker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-typescript.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  var state = { tag: "versioned", set: "unset", node: "yes" };
+  var groups = { tag: el("pp-tag"), set: el("pp-set"), node: el("pp-node") };
+
+  function render() {
+    var policy = state.set !== "unset" ? state.set : (state.tag === "versioned" ? "IfNotPresent" : "Always");
+    var onNode = state.node === "yes";
+    var ok, why;
+    if (policy === "Always") {
+      ok = false;
+      why = "The kubelet asks the registry every time. The name has no registry in it, so it asks Docker Hub, which has no score-api. " +
+        (onNode ? "The copy on the node is never used." : "There's no copy on the node either.") + " You'd see ErrImagePull, then ImagePullBackOff.";
+    } else if (policy === "IfNotPresent") {
+      ok = onNode;
+      why = onNode
+        ? "The node already has this tag, so the kubelet uses it and never contacts a registry."
+        : "The node has no copy, so the kubelet tries to pull from Docker Hub and fails. You'd see ErrImagePull, then ImagePullBackOff. Run kind load.";
+    } else {
+      ok = onNode;
+      why = onNode
+        ? "The kubelet never pulls. The node has a copy, so the container starts."
+        : "The kubelet never pulls, and the node has no copy, so the container can't start.";
+    }
+    var from = state.set !== "unset" ? "You set it in the manifest." :
+      (state.tag === "versioned" ? "Defaulted, because the tag isn't latest." : "Defaulted, because the tag is latest or missing.");
+    el("pp-policy").textContent = policy;
+    el("pp-result").textContent = ok ? "✓ Starts" : "✕ Doesn't start";
+    el("pp-msg").textContent = from + " " + why;
+  }
+
+  Object.keys(groups).forEach(function (key) {
+    groups[key].addEventListener("click", function (e) {
+      var btn = e.target.closest("button");
+      if (!btn) return;
+      state[key] = btn.getAttribute("data-value");
+      groups[key].querySelectorAll("button").forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      render();
+    });
+  });
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

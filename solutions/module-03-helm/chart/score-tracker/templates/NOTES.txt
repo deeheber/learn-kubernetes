@@ -1,0 +1,11 @@
+{{ .Release.Name }} is installed in namespace {{ .Release.Namespace }}.
+
+The page stays empty until the worker has run once. To run both jobs now:
+
+  kubectl -n {{ .Release.Namespace }} create job first-scores --from=cronjob/{{ include "st.name" (dict "root" . "part" "scores") }}
+  kubectl -n {{ .Release.Namespace }} create job first-standings --from=cronjob/{{ include "st.name" (dict "root" . "part" "standings") }}
+{{ if .Values.gateway.enabled }}
+Find the address to open:
+
+  kubectl -n {{ .Release.Namespace }} get gateway {{ include "st.name" (dict "root" . "part" "gateway") }}
+{{ end }}

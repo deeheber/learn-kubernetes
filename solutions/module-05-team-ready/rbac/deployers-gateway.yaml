@@ -1,0 +1,26 @@
+# The EKS edit access policy has no rules for the Gateway API, and the chart
+# creates a Gateway and an HTTPRoute. This Role fills that gap for the
+# Kubernetes group the pipeline's access entry puts its IAM role in.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gateway-editor
+  namespace: scores
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "httproutes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deployers-edit-gateways
+  namespace: scores
+subjects:
+  - kind: Group
+    name: scores-deployers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gateway-editor

@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From manifests to a chart · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 3 · Helm</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 1</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 3 · Lesson 1</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>From manifests to a chart</h1>
+    <p>Your Module 2 manifests run one copy of the score tracker, in one namespace, with one set of settings. A chart turns those same files into something you can install twice, configure per environment, and roll back.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Module 2 left six YAML files in <code>project/k8s/</code> and the app running in the <code>scores</code> namespace. Leave that running. This lesson needs no cluster at all: you write files and render them on your laptop. You install the chart in Lesson 3.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Say what Helm does in three parts: templating, packaging, and release tracking.</li>
+      <li>Lay out a chart and explain <code>version</code> versus <code>appVersion</code>.</li>
+      <li>Turn a plain manifest into a template with release-scoped names and shared label helpers.</li>
+      <li>Explain why selector labels have to stay the same for the life of a release.</li>
+      <li>Use <code>helm template</code> and <code>helm lint</code> as a fast inner loop, and say what they miss.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#what">What Helm is</a></li>
+        <li><a href="#layout">The chart layout</a></li>
+        <li><a href="#copy">Start with a file that isn't a template yet</a></li>
+        <li><a href="#names">Step 1: release-scoped names</a></li>
+        <li><a href="#labels">Step 2: labels and selectors</a></li>
+        <li><a href="#values">Step 3: your first values</a></li>
+        <li><a href="#loops">Step 4: repeated blocks and loops</a></li>
+        <li><a href="#rest">Convert the rest</a></li>
+        <li><a href="#loop">The inner loop, and what it misses</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="what">What Helm is</h2>
+    <p>Helm describes itself as a package manager for Kubernetes. That undersells it a little, because it does three separate jobs. It helps to keep them apart in your head.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>Templating</strong> YAML files with placeholders, filled in from a values file when you render them.<span class="chain__owns">helm template</span></li>
+        <li><strong>Packaging</strong> A folder called a <a href="https://helm.sh/docs/topics/charts/">chart</a>, with a name and a version, that can be shared and installed by anyone.<span class="chain__owns">helm package, helm repo</span></li>
+        <li><strong>Release tracking</strong> Each install of a chart is a <a href="https://helm.sh/docs/intro/using_helm/">release</a> with a name and a numbered history you can roll back through.<span class="chain__owns">helm install, upgrade, rollback</span></li>
+      </ol>
+      <figcaption class="figure__caption">This lesson and the next are about the first job. Lesson 3 is the third. Lesson 4 uses the second, when you install somebody else's chart.</figcaption>
+    </figure>
+
+    <p>Helm is not a controller. Nothing from Helm runs in your cluster. The <code>helm</code> command renders YAML, sends it to the Kubernetes API, records what it sent, and exits. The reconciliation loops from Module 1 take it from there.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In CDK and CloudFormation terms</span>
+      <p>A values file plays the part of <a href="https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/parameters-section-structure.html">CloudFormation parameters</a>: one template, different inputs per environment. And <code>helm template</code> is your <a href="https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-synth.html"><code>cdk synth</code></a>: it prints what would be deployed without deploying it.</p>
+      <p>There are two differences. Helm templates are text substitution into YAML, so there's no type checking and indentation is your problem. CDK builds a tree of typed objects. And a Helm release only knows about Kubernetes objects, where a CloudFormation stack owns AWS resources.</p>
+    </aside>
+
+    <h2 id="layout">The chart layout</h2>
+    <p>A chart is a folder with a fixed shape. Create this one by hand. There's a <a href="https://helm.sh/docs/helm/helm_create/"><code>helm create</code></a> command that generates a starter chart, but it writes a lot of files you'd have to delete, and you learn more from an empty folder.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the project folder</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">mkdir -p chart/score-tracker/templates
+cd chart
+touch score-tracker/Chart.yaml score-tracker/values.yaml score-tracker/templates/_helpers.tpl</code></pre>
+    </figure>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Path</th><th>What it's for</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Path"><code>Chart.yaml</code></td><td data-label="What it's for">The chart's name, version, and description. Required.</td></tr>
+          <tr><td data-label="Path"><code>values.yaml</code></td><td data-label="What it's for">The default inputs. Every environment starts from these and overrides a few.</td></tr>
+          <tr><td data-label="Path"><code>templates/</code></td><td data-label="What it's for">YAML files with placeholders. Helm renders every file in here and sends the result to the cluster.</td></tr>
+          <tr><td data-label="Path"><code>templates/_helpers.tpl</code></td><td data-label="What it's for">Reusable snippets. Files that start with an underscore <a href="https://helm.sh/docs/chart_template_guide/named_templates/">aren't rendered as manifests</a>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Now <code>Chart.yaml</code>. Type it in.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · chart/score-tracker/Chart.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v2
+name: score-tracker
+description: Scores and standings for a sports league, with email alerts for teams you follow.
+type: application
+# The chart's own version. Bump it when the templates change.
+version: 0.1.0
+# The default image tag, used when image.tag isn't set.
+appVersion: "0.1.0"</code></pre>
+    </figure>
+
+    <h3>version and appVersion are two different things</h3>
+    <p><code>version</code> is the version of the chart itself: the templates and defaults. It <a href="https://helm.sh/docs/topics/charts/">must be a SemVer number</a>, and it's what identifies a packaged chart.</p>
+    <p><code>appVersion</code> is the version of the application the chart deploys. The docs are explicit that it's <a href="https://helm.sh/docs/topics/charts/">unrelated to <code>version</code></a>. It's quoted so YAML never reads it as a number. In this chart it does one job: it's the image tag used when nobody sets one. You'll wire that up in Lesson 2.</p>
+    <p>So a fix to a template bumps <code>version</code> only. A new build of the api bumps <code>appVersion</code>, and <code>version</code> too, because the chart's contents changed.</p>
+
+    <h2 id="copy">Start with a file that isn't a template yet</h2>
+    <p>A plain manifest is already a valid template. It just has no placeholders. So start there: copy the api manifest in and prove the chart renders before you change anything.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/chart</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">cp ../k8s/30-api.yaml score-tracker/templates/api.yaml
+helm template scores score-tracker | head -12</code></pre>
+    </figure>
+
+    <p><a href="https://helm.sh/docs/helm/helm_template/"><code>helm template</code></a> takes a release name (<code>scores</code>) and a chart path, renders the templates locally, and prints the result. It never talks to a cluster. You get your own manifest back, with a <code># Source:</code> comment on top. Helm prints objects in its install order, not file order, so the Service comes out before the Deployment.</p>
+
+    <p>Now delete both <code>namespace: scores</code> lines from <code>templates/api.yaml</code>. A chart shouldn't decide where it's installed. The person installing it picks the namespace with <code>-n</code>, and objects with no namespace of their own land there.</p>
+
+    <h2 id="names">Step 1: release-scoped names</h2>
+    <p>Right now the Deployment is called <code>api</code>. Install the chart twice in one namespace and the second install collides with the first. The fix is to put the release name in front of every object name.</p>
+    <p>Helm hands every template a set of <a href="https://helm.sh/docs/chart_template_guide/builtin_objects/">built-in objects</a>. <code>.Release.Name</code> is the name you gave on the command line. <code>.Values</code> is the merged values. <code>.Chart</code> is the contents of <code>Chart.yaml</code>.</p>
+    <p>You could write <code>name: {{ .Release.Name }}-api</code> in every file. Instead, write the rule once as a <a href="https://helm.sh/docs/chart_template_guide/named_templates/">named template</a> in <code>_helpers.tpl</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">go template · templates/_helpers.tpl</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{/* Every object is named after the release, so two releases can share a cluster. */}}
+{{- define "st.name" -}}
+{{- printf "%s-%s" .root.Release.Name .part | trunc 63 | trimSuffix "-" -}}
+{{- end -}}</code></pre>
+    </figure>
+
+    <p>Piece by piece:</p>
+    <ul>
+      <li><code>define "st.name"</code> names the snippet. Template names are <a href="https://helm.sh/docs/chart_template_guide/named_templates/">global across a chart and its subcharts</a>, so the <code>st.</code> prefix keeps yours from clashing with anyone else's.</li>
+      <li><code>printf "%s-%s"</code> joins the release name and a part name, such as <code>api</code>.</li>
+      <li><code>trunc 63 | trimSuffix "-"</code> cuts the result to 63 characters and drops a trailing dash. Names used as DNS labels, a Service name for one, must be <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/names/">at most 63 characters</a> and end with a letter or digit.</li>
+      <li>The dashes inside <code>{{-</code> and <code>-}}</code> eat the whitespace next to them, so the helper returns the name and nothing else.</li>
+    </ul>
+
+    <p>A named template takes exactly one argument. This one needs two things: the chart's root context (to reach <code>.Release</code>) and the part name. So you pass a small dictionary. Change the top of <code>api.yaml</code> to this.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · templates/api.yaml</span>
+      </header>
+      <pre><code><span class="diff-add">+{{- $name := include "st.name" (dict "root" . "part" "api") -}}</span> apiVersion: apps/v1
+ kind: Deployment
+ metadata:
+<span class="diff-del">-  name: api</span><span class="diff-add">+  name: {{ $name }}</span></code></pre>
+    </figure>
+
+    <p><a href="https://helm.sh/docs/chart_template_guide/named_templates/"><code>include</code></a> runs the named template and returns its output as a string. <code>$name</code> is a <a href="https://helm.sh/docs/chart_template_guide/variables/">template variable</a>, so you compute the name once and reuse it. Use <code>{{ $name }}</code> for the Service's <code>metadata.name</code> further down the same file too.</p>
+
+    <p>Try the helper before you render. Pick a release name and see what every object in the finished chart will be called.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="names-title">
+      <p class="tool-frame__title">
+        <span id="names-title">What st.name produces</span>
+        <span class="tag">Simulation of the helper, same rule</span>
+      </p>
+      <div class="btn-row" role="group" aria-label="Release name">
+        <button class="btn" type="button" data-release="scores" aria-pressed="true">scores</button>
+        <button class="btn" type="button" data-release="demo" aria-pressed="false">demo</button>
+        <button class="btn" type="button" data-release="score-tracker-preview-for-pull-request-with-standings" aria-pressed="false">53 characters</button>
+        <button class="btn" type="button" data-release="score-tracker-preview-for-the-pull-request-about-standings" aria-pressed="false">58 characters</button>
+      </div>
+      <div class="readout">
+        <span><strong id="names-release">scores</strong>.Release.Name</span>
+        <span><strong id="names-longest">16</strong>characters in the longest name</span>
+      </div>
+      <ul class="event-log" id="names-list" aria-label="Rendered object names"></ul>
+      <p class="tool-frame__status" id="names-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Helm refuses a release name longer than 53 characters. The message in the last case is the real one from <code>helm template</code>. That limit leaves ten characters for a dash and a part name, and this chart's longest part, <code>standings</code>, uses exactly ten.</p>
+    <p>So the <code>trunc 63</code> in the helper is a safety net for a longer part name added later. Either way, keep release names short. You type them a lot.</p>
+
+    <h2 id="labels">Step 2: labels and selectors</h2>
+    <p>Your Module 2 files repeat <code>app.kubernetes.io/name: api</code> in four places: the object's labels, the selector, the Pod template, and the Service selector. With two releases in one namespace that label alone isn't enough. The <code>demo</code> Service would select the <code>scores</code> Pods as well.</p>
+    <p>Add two more helpers under the first one.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">go template · templates/_helpers.tpl</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- define "st.labels" -}}
+app.kubernetes.io/name: {{ .part }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/managed-by: {{ .root.Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version }}
+{{- end -}}
+
+{{- define "st.selector" -}}
+app.kubernetes.io/name: {{ .part }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+{{- end -}}</code></pre>
+    </figure>
+
+    <p><code>st.labels</code> is the full set, for an object's own <code>metadata.labels</code>. These are the four labels that Helm's guide <a href="https://helm.sh/docs/chart_best_practices/labels/">marks as recommended</a>, and three of them come from the Kubernetes list of <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">common labels</a>. <code>instance</code> is what tells two releases apart.</p>
+    <p><code>st.selector</code> is a deliberately smaller set, for selectors and for the Pod template's labels.</p>
+
+    <h3>Why the selector gets its own, smaller helper</h3>
+    <p>Look at <code>helm.sh/chart</code>. Its value is <code>score-tracker-0.1.0</code>, and it changes every time you bump the chart version. That's fine on an object's own labels. It's a problem in a selector, for two reasons.</p>
+    <ul>
+      <li>A Deployment's selector <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">can't be changed after creation</a>. An upgrade that tries is rejected by the API server.</li>
+      <li>A Service selector that changes mid-rollout stops matching the old Pods while the new ones aren't ready yet.</li>
+    </ul>
+    <p>So selectors use only labels that stay fixed for the life of the release: which part, and which release. Helm's own guide gives the same advice: <a href="https://helm.sh/docs/chart_best_practices/pods/">don't select on labels that change</a>, such as a version.</p>
+
+    <p>Now use them. Replace every label block in <code>api.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/api.yaml, the Deployment's top half</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "api") | nindent 4 }}
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      {{- include "st.selector" (dict "root" . "part" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "st.selector" (dict "root" . "part" "api") | nindent 8 }}</code></pre>
+    </figure>
+
+    <p><code>nindent 4</code> puts a newline in front of the helper's output and indents every line by four spaces. The number is the depth of the key above it plus two. The Service at the bottom of the file gets the same treatment: <code>st.labels</code> with <code>nindent 4</code> on its labels, <code>st.selector</code> with <code>nindent 4</code> on <code>spec.selector</code>.</p>
+
+    <h3>The mistake to make once, on purpose</h3>
+    <p>Remove the <code>-</code> and the <code>| nindent 4</code> from the first <code>include</code>, so the line reads <code>{{ include "st.labels" (dict "root" . "part" "api") }}</code>. Render it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm template scores score-tracker --show-only templates/api.yaml</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · trimmed to the Deployment's first lines</span>
+      </header>
+      <pre><code class="language-yaml">kind: Deployment
+metadata:
+  name: scores-api
+  labels:
+    app.kubernetes.io/name: api
+app.kubernetes.io/instance: scores
+app.kubernetes.io/managed-by: Helm
+helm.sh/chart: score-tracker-0.1.0
+spec:</code></pre>
+      <p class="code-block__note">Real output from Helm 4.3.3 with the indentation removed.</p>
+    </figure>
+
+    <p>Helm printed no error. Only the first line got the indentation that was typed in the file. The other three labels slid to the left edge and became top-level fields of the Deployment.</p>
+    <p>It's still valid YAML, so <code>helm template</code> printed it and <code>helm lint</code> passed it. On the test cluster, sending that output through <code>kubectl apply --dry-run=server</code> was what finally complained, with <code>strict decoding error: unknown field "app.kubernetes.io/instance"</code>.</p>
+    <p>That's the trade you make with text templating. Put the <code>nindent</code> back, and get in the habit of reading what you render.</p>
+
+    <h2 id="values">Step 3: your first values</h2>
+    <p>Names and labels come from the release. Settings come from values. Start with two: the replica count and the resource block. Put this in <code>values.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · values.yaml (it grows in Lesson 2)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">api:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 192Mi</code></pre>
+    </figure>
+
+    <p>Then read them in the template.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · templates/api.yaml</span>
+      </header>
+      <pre><code><span class="diff-del">-  replicas: 2</span><span class="diff-add">+  replicas: {{ .Values.api.replicas }}</span> ...
+           resources:
+<span class="diff-del">-            requests:</span><span class="diff-del">-              cpu: 50m</span><span class="diff-del">-              memory: 96Mi</span><span class="diff-del">-            limits:</span><span class="diff-del">-              memory: 192Mi</span><span class="diff-add">+            {{- toYaml .Values.api.resources | nindent 12 }}</span></code></pre>
+    </figure>
+
+    <p>A single value drops straight in. A whole block goes through <a href="https://helm.sh/docs/chart_template_guide/function_list/"><code>toYaml</code></a>, which turns the nested value back into YAML text, and then <code>nindent</code> to place it. That lets an environment replace the entire resources block without the template knowing its shape.</p>
+    <p>Check it took: <code>helm template scores score-tracker --set api.replicas=3 | grep replicas</code> prints <code>replicas: 3</code> for the api. Once Postgres is in the chart you'll see its <code>replicas: 1</code> on a second line.</p>
+
+    <h2 id="loops">Step 4: repeated blocks and loops</h2>
+    <p>Named templates aren't only for names. The two security blocks from Module 2 appear in the api and in both CronJobs, word for word. Move them into helpers, at the bottom of <code>_helpers.tpl</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">go template · templates/_helpers.tpl</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- define "st.podSecurity" -}}
+runAsNonRoot: true
+runAsUser: 1000
+seccompProfile:
+  type: RuntimeDefault
+{{- end -}}
+
+{{- define "st.containerSecurity" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: ["ALL"]
+{{- end -}}</code></pre>
+    </figure>
+
+    <p>In <code>api.yaml</code>, the Pod-level block becomes <code>{{- include "st.podSecurity" . | nindent 8 }}</code> and the container-level one becomes <code>{{- include "st.containerSecurity" . | nindent 12 }}</code>. These take the plain root context, <code>.</code>, because they need no part name.</p>
+
+    <h3>A loop: one ServiceAccount per workload</h3>
+    <p>The chart adds something Module 2 didn't have: a ServiceAccount each for the api and the worker. They do nothing special on kind. In Module 4 they're how each workload gets its own AWS permissions. Create <code>templates/serviceaccounts.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/serviceaccounts.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- range (list "api" "worker") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "st.name" (dict "root" $ "part" .) }}
+  labels:
+    {{- include "st.labels" (dict "root" $ "part" .) | nindent 4 }}
+---
+{{- end }}</code></pre>
+    </figure>
+
+    <p><a href="https://helm.sh/docs/chart_template_guide/control_structures/"><code>range</code></a> loops over a list. Inside the loop, <code>.</code> is no longer the chart's root. It's the current item, <code>"api"</code> or <code>"worker"</code>. To reach the root you use <a href="https://helm.sh/docs/chart_template_guide/variables/"><code>$</code>, which always points at it</a>. Mixing those two up is the most common template bug there is.</p>
+    <p>Then point the Deployment at its account, under <code>template.spec</code> in <code>api.yaml</code>: <code>serviceAccountName: {{ $name }}</code>.</p>
+
+    <h3>The same loop removes a copy-paste</h3>
+    <p>Your <code>40-worker.yaml</code> is two CronJobs that differ in three lines: the name, the schedule, and the <code>JOB</code> variable. In the chart it's one CronJob in a loop. Here's the top of <code>templates/worker.yaml</code>, with the schedules still written inline. They move to values in Lesson 2.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · templates/worker.yaml, the top</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- $jobs := dict "scores" "15 */4 * * *" "standings" "45 7,23 * * *" -}}
+{{- range $job, $schedule := $jobs }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "st.name" (dict "root" $ "part" $job) }}
+  labels:
+    {{- include "st.labels" (dict "root" $ "part" "worker") | nindent 4 }}
+spec:
+  schedule: {{ $schedule | quote }}</code></pre>
+    </figure>
+
+    <p>Ranging over a dictionary gives you the key and the value. The rest of the CronJob is your Module 2 spec, written once, with <code>value: {{ $job }}</code> for the <code>JOB</code> variable, <code>st.selector</code> (part <code>worker</code>) on the Pod labels, the two security helpers, <code>serviceAccountName</code> set to the worker's name, and a <code>---</code> line before <code>{{- end }}</code>.</p>
+
+    <h2 id="rest">Convert the rest</h2>
+    <p>You now have every move you need. Copy four more Module 2 files into <code>templates/</code> under the names in the table, and apply the same four steps. The table lists what changes in each one.</p>
+    <ul>
+      <li><strong>Leave <code>00-namespace.yaml</code> out.</strong> A chart doesn't create its own namespace. The <code>-n</code> flag at install time picks it.</li>
+      <li><strong>Delete every <code>namespace: scores</code> line</strong> in each file you copy, as you did in <code>api.yaml</code>. A leftover one sends that object to <code>scores</code> no matter where you install the release.</li>
+      <li><strong>Give every object the common labels</strong> with <code>st.labels</code>, including the ConfigMaps, the Gateway, and the HTTPRoute, which had no labels in Module 2. For the label's part, use <code>config</code> on both ConfigMaps and <code>gateway</code> on both the Gateway and the HTTPRoute.</li>
+      <li>Where a file uses the same name more than once, you can set it once on the file's first line and reuse it as <code>{{ $name }}</code>: <code>{{- $name := include "st.name" (dict "root" . "part" "postgres") -}}</code>.</li>
+    </ul>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Template</th><th>From</th><th>What to change</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Template"><code>api.yaml</code></td><td data-label="From">already copied</td><td data-label="What to change">Finish it. The <code>configMapRef</code> to <code>scores-common</code> goes through <code>st.name</code>, part <code>common</code>. Delete the <code>configMapRef</code> to the <code>api</code> ConfigMap, and add two <code>env</code> entries in its place: <code>PORT</code> with the value <code>"8080"</code> (quoted, because env values must be strings) and <code>PAGE_TITLE</code> with the title from your Module 2 ConfigMap.</td></tr>
+          <tr><td data-label="Template"><code>postgres.yaml</code></td><td data-label="From"><code>10-postgres.yaml</code></td><td data-label="What to change">Name the Service and StatefulSet with <code>st.name</code>, part <code>postgres</code>. <code>serviceName</code> must use the same name. Labels and selectors from the helpers.</td></tr>
+          <tr><td data-label="Template"><code>config.yaml</code></td><td data-label="From"><code>20-config.yaml</code></td><td data-label="What to change">Two ConfigMaps, parts <code>common</code> and <code>league</code>. <code>PGHOST</code> must become the release-scoped Postgres name. The small <code>api</code> ConfigMap goes away: <code>PORT</code> and <code>PAGE_TITLE</code> become two <code>env</code> entries on the Deployment.</td></tr>
+          <tr><td data-label="Template"><code>worker.yaml</code></td><td data-label="From"><code>40-worker.yaml</code></td><td data-label="What to change">The loop above. Both <code>configMapRef</code> names go through <code>st.name</code>. Add <code>serviceAccountName</code> to the Pod spec, set to <code>st.name</code> with part <code>worker</code>.</td></tr>
+          <tr><td data-label="Template"><code>gateway.yaml</code></td><td data-label="From"><code>50-gateway.yaml</code></td><td data-label="What to change">Gateway part <code>gateway</code>, HTTPRoute part <code>api</code>. <code>parentRefs</code> and <code>backendRefs</code> use the helper too.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Rename an object, rename every reference to it</span>
+      <p>The names are the easy half. The harder half is every place one object points at another by name: <code>PGHOST</code>, <code>configMapRef</code>, <code>serviceName</code>, <code>parentRefs</code>, <code>backendRefs</code>. Miss one and the release installs cleanly, then fails at runtime looking for an object called <code>postgres</code> that's now called <code>scores-postgres</code>.</p>
+      <p>Leave the two Secret names, <code>postgres</code> and <code>feed</code>, as they are. The chart doesn't create those, and Lesson 2 explains why.</p>
+    </aside>
+
+    <p>One command catches the two mistakes that render cleanly and fail later. Render under a different release name and look for anything still tied to the old names. It should print nothing.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/chart</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm template demo score-tracker | grep -nE 'namespace:|scores-|league-pwhl'</code></pre>
+      <p class="code-block__note">Run against the tested chart, this printed nothing. With the release named <code>scores</code>, a leftover <code>scores-common</code> looks correct, which is why the check uses <code>demo</code>.</p>
+    </figure>
+
+    <p>If you get stuck on one file, compare it with the matching file in <code>solutions/module-03-helm/chart/score-tracker/templates/</code>. Those are the finished versions, so they already contain the values and guardrails you add in Lesson 2. Read them for the pattern. Don't copy them over yours.</p>
+
+    <h2 id="loop">The inner loop, and what it misses</h2>
+    <p>Two commands, run after every edit. Neither needs a cluster.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/chart</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm lint score-tracker
+helm template scores score-tracker | grep -E '^(kind|  name):' | paste - -</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>==&gt; Linting score-tracker
+[INFO] Chart.yaml: icon is recommended
+
+1 chart(s) linted, 0 chart(s) failed
+kind: ServiceAccount	  name: scores-api
+kind: ServiceAccount	  name: scores-worker
+kind: ConfigMap	  name: scores-common
+kind: ConfigMap	  name: scores-league
+kind: Service	  name: scores-api
+kind: Service	  name: scores-postgres
+kind: Deployment	  name: scores-api
+kind: StatefulSet	  name: scores-postgres
+kind: CronJob	  name: scores-scores
+kind: CronJob	  name: scores-standings
+kind: Gateway	  name: scores-gateway
+kind: HTTPRoute	  name: scores-api</code></pre>
+      <p class="code-block__note">Real output from the finished chart with Helm 4.3.3. Twelve objects, every one prefixed with the release name.</p>
+    </figure>
+
+    <p><a href="https://helm.sh/docs/helm/helm_lint/"><code>helm lint</code></a> checks that the chart is well formed. The <code>icon</code> line is a suggestion, and you can ignore it. Now render with a different release name, <code>helm template demo score-tracker</code>, and every name starts with <code>demo-</code>. That one substitution is what lets two releases share a namespace in Lesson 4.</p>
+
+    <h3>What the loop doesn't tell you</h3>
+    <ul>
+      <li>Whether the YAML means what you intended. You saw that with the indentation.</li>
+      <li>Whether the cluster will accept it. <code>helm template</code> <a href="https://helm.sh/docs/helm/helm_template/">does none of the server-side validation</a>.</li>
+      <li>Whether the app works once it's running. That takes an install, which is Lesson 3.</li>
+    </ul>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>There's no real ECS equivalent to a chart. The nearest thing you've used is a <a href="https://docs.aws.amazon.com/cdk/v2/guide/constructs.html">CDK construct</a> that bundles a task definition, a service, and its settings behind a few props. A chart does that bundling for Kubernetes objects, in YAML templates instead of TypeScript.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="c">
+        <legend>1. You fixed a typo in a template. The application image didn't change. What do you bump in <code>Chart.yaml</code>?</legend>
+        <label><input type="radio" name="q1" value="a"> <span><code>appVersion</code>, because something about the app's deployment changed.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Both, always. They have to match.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span><code>version</code> only. It versions the chart. <code>appVersion</code> describes the application inside it.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The two fields are unrelated, and only the chart changed." data-wrong="Not quite. Look back at what each field describes: the chart, or the app it deploys."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. Why does this chart leave <code>helm.sh/chart</code> out of the Deployment's selector?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Its value changes with every chart version, and a Deployment's selector can't change after creation.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Selectors can only hold two labels.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Helm strips that label before it sends the object to the cluster.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Selectors get only the labels that stay fixed for the life of the release." data-wrong="Not quite. Think about what happens to that label's value on the next chart version bump."></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>3. Inside <code>{{- range (list "api" "worker") }}</code>, what does <code>.</code> refer to, and how do you reach <code>.Release.Name</code>?</legend>
+        <label><input type="radio" name="q3" value="a"> <span><code>.</code> is still the chart root, so <code>.Release.Name</code> works as usual.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span><code>.</code> is the current list item. Use <code>$.Release.Name</code>, because <code>$</code> always points at the root.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span><code>.</code> is the loop index. Release data isn't available inside a loop.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. That's why the helper calls inside the loop pass $ as the root." data-wrong="Not quite. Reread the ServiceAccount template and look at what gets passed as root."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"What does Helm give you that a folder of YAML and <code>kubectl apply</code> doesn't?" Answer in under a minute, without notes. Then compare with the recap below. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Helm does three jobs: it renders templates, packages them as a versioned chart, and tracks each install as a release with history. Nothing from Helm runs in the cluster.</li>
+      <li>A chart is <code>Chart.yaml</code>, <code>values.yaml</code>, and <code>templates/</code>. <code>version</code> is the chart's. <code>appVersion</code> is the app's.</li>
+      <li>A plain manifest is already a valid template. Convert in small steps and render after each one.</li>
+      <li>Name every object after the release, through one helper, and send every cross-reference through the same helper.</li>
+      <li>Full labels go on objects. Selectors get only the labels that never change.</li>
+      <li><code>helm template</code> and <code>helm lint</code> are fast and local. They don't prove the YAML is right, only that it renders.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m3-l1" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (12)</summary>
+      <ul>
+        <li><a href="https://helm.sh/docs/topics/charts/">Charts</a>. The Helm Authors, helm.sh. Chart layout, <code>Chart.yaml</code> fields, <code>version</code> and <code>appVersion</code>.</li>
+        <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. The Helm Authors, helm.sh. Charts, repositories, and releases.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/builtin_objects/">Built-in Objects</a>. The Helm Authors, helm.sh. <code>.Release</code>, <code>.Values</code>, <code>.Chart</code>.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/named_templates/">Named Templates</a>. The Helm Authors, helm.sh. <code>define</code>, <code>include</code>, underscore files, global template names.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/control_structures/">Flow Control</a>. The Helm Authors, helm.sh. <code>range</code>, <code>if</code>, and whitespace control.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/variables/">Variables</a>. The Helm Authors, helm.sh. Template variables and <code>$</code> as the root.</li>
+        <li><a href="https://helm.sh/docs/chart_best_practices/labels/">Labels and Annotations</a>. The Helm Authors, helm.sh. The recommended label set.</li>
+        <li><a href="https://helm.sh/docs/chart_best_practices/pods/">Pods and PodTemplates</a>. The Helm Authors, helm.sh. Declaring selectors, and not selecting on labels that change.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_template/">helm template</a>. The Helm Authors, helm.sh. Local rendering with no server-side validation.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_lint/">helm lint</a>. The Helm Authors, helm.sh. What the linter checks.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>. The Kubernetes Authors, kubernetes.io. The label selector is immutable after creation.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/names/">Object Names and IDs</a>. The Kubernetes Authors, kubernetes.io. The 63-character limit on label-style names.</li>
+      </ul>
+      <p>Also linked: <a href="https://helm.sh/docs/helm/helm_create/">helm create</a> and the <a href="https://helm.sh/docs/chart_template_guide/function_list/">template function list</a> (helm.sh), <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">Recommended Labels</a> (kubernetes.io), <a href="https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/parameters-section-structure.html">CloudFormation parameters</a>, <a href="https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-synth.html">cdk synthesize</a>, and <a href="https://docs.aws.amazon.com/cdk/v2/guide/constructs.html">CDK constructs</a> (docs.aws.amazon.com). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-02-manifests/lesson-05-rollouts-break-and-fix.html">← Rollouts, rollbacks, and break and fix</a>
+      <a class="btn" href="lesson-02-values-per-environment.html">Values per environment →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var OBJECTS = [
+    ["ServiceAccount", "api"], ["ServiceAccount", "worker"],
+    ["ConfigMap", "common"], ["ConfigMap", "league"],
+    ["Service", "api"], ["Service", "postgres"],
+    ["Deployment", "api"], ["StatefulSet", "postgres"],
+    ["CronJob", "scores"], ["CronJob", "standings"],
+    ["Gateway", "gateway"], ["HTTPRoute", "api"]
+  ];
+  var listEl = document.getElementById("names-list");
+  var msgEl = document.getElementById("names-msg");
+  var buttons = document.querySelectorAll("[data-release]");
+
+  function stName(release, part) {
+    return (release + "-" + part).slice(0, 63).replace(/-$/, "");
+  }
+
+  function render(release) {
+    var longest = 0, cut = 0;
+    listEl.textContent = "";
+    buttons.forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-release") === release ? "true" : "false");
+    });
+    document.getElementById("names-release").textContent = release.length > 20 ? release.length + " chars" : release;
+    if (release.length > 53) {
+      var err = document.createElement("li");
+      err.textContent = "Error: release name check failed: release name \"" + release + "\": invalid release name, must match regex [trimmed] and the length must not be longer than 53";
+      listEl.appendChild(err);
+      document.getElementById("names-longest").textContent = "0";
+      msgEl.textContent = "✕ Helm rejects this release name before it renders anything.";
+      return;
+    }
+    OBJECTS.forEach(function (o) {
+      var full = release + "-" + o[1];
+      var name = stName(release, o[1]);
+      if (name.length > longest) longest = name.length;
+      if (name !== full) cut++;
+      var li = document.createElement("li");
+      li.textContent = o[0] + "  " + name + (name !== full ? "  (cut at 63)" : "");
+      listEl.appendChild(li);
+    });
+    document.getElementById("names-longest").textContent = longest;
+    msgEl.textContent = cut === 0
+      ? "✓ All 12 names fit. Selector labels: app.kubernetes.io/name plus app.kubernetes.io/instance: " + release + "."
+      : cut + " of 12 names were cut at 63 characters.";
+  }
+
+  buttons.forEach(function (b) {
+    b.addEventListener("click", function () { render(b.getAttribute("data-release")); });
+  });
+  render("scores");
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,128 @@
+# Two CronJobs from one image. JOB picks which one runs.
+# The feed key lives in a Secret named "feed" that you create by hand:
+#   kubectl -n scores create secret generic feed --from-literal=key=<the key>
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: scores
+  namespace: scores
+  labels:
+    app.kubernetes.io/name: worker
+spec:
+  schedule: "15 */4 * * *"
+  timeZone: America/Los_Angeles
+  # If a run is still going when the next is due, skip the new one.
+  concurrencyPolicy: Forbid
+  # A run that can't start within 10 minutes of its time is skipped, not queued.
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: worker
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: worker
+              image: score-worker:0.1.0
+              envFrom:
+                - configMapRef:
+                    name: scores-common
+                - configMapRef:
+                    name: league-pwhl
+              env:
+                - name: JOB
+                  value: scores
+                - name: FEED_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: feed
+                      key: key
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres
+                      key: password
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 96Mi
+                limits:
+                  memory: 192Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: standings
+  namespace: scores
+  labels:
+    app.kubernetes.io/name: worker
+spec:
+  schedule: "45 7,23 * * *"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: worker
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: worker
+              image: score-worker:0.1.0
+              envFrom:
+                - configMapRef:
+                    name: scores-common
+                - configMapRef:
+                    name: league-pwhl
+              env:
+                - name: JOB
+                  value: standings
+                - name: FEED_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: feed
+                      key: key
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres
+                      key: password
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 96Mi
+                limits:
+                  memory: 192Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]

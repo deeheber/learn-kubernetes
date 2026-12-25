@@ -1,0 +1,35 @@
+# Settings shared by the api and the worker: which league, and how to reach the database.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scores-common
+  namespace: scores
+data:
+  LEAGUE: pwhl
+  FOLLOWED_TEAMS: SEA
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGDATABASE: scores
+  PGUSER: scores
+---
+# One ConfigMap per league. Adding a league means adding one of these and a
+# fetcher module in the worker.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: league-pwhl
+  namespace: scores
+data:
+  FEED_BASE_URL: https://lscluster.hockeytech.com/feed/index.php
+  FEED_CLIENT_CODE: pwhl
+  FEED_LEAGUE_ID: "1"
+  NOTIFY_MODE: log
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api
+  namespace: scores
+data:
+  PORT: "8080"
+  PAGE_TITLE: PWHL score tracker

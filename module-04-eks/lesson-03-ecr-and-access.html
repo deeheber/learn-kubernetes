@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Images to ECR, and who can reach the cluster · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 4 · EKS with Terraform</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 3</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 4 · Lesson 3</span>
+      <span class="tag">35 min</span>
+      <span class="tag tag--paid">$ Costs money in AWS</span>
+    </div>
+    <h1>Images to ECR, and who can reach the cluster</h1>
+    <p>The cluster can't see the images on your laptop, and so far you can't see the cluster. This lesson fixes both: multi-architecture images pushed to ECR, and a kubeconfig that's yours alone.</p>
+  </header>
+
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">$ This lesson costs money</span>
+      <p><strong>Creates:</strong> nothing new that bills by the hour. It pushes two images to the ECR repositories from Lesson 1, which bill by storage. The cluster and NAT gateway from Lesson 2 keep billing while they're up.</p>
+      <p><strong>Costs:</strong> about $0.30 an hour, or $7 a day, for one full environment at us-west-2 list prices on 2026-12-24. That figure includes the one <code>c6a.large</code> node seen in the test run. It rises with more nodes.</p>
+      <p><strong>To stop paying:</strong> <code>make down ENV=staging</code>. The last step of this lesson walks you through it.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 2 created the staging network and cluster. Your images exist only in Docker on your Mac. If you tore staging down, rebuild it first with <code>terraform -chdir=infra/envs/staging apply</code> from <code>project/</code>. The image half of this lesson works without a cluster.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Log Docker in to ECR and push an image that runs on amd64 and arm64.</li>
+      <li>Explain why an image built on an Apple silicon Mac can fail on an EKS node.</li>
+      <li>Say what an immutable tag protects, and why the chart deploys by digest.</li>
+      <li>Explain access entries and access policies, and what the <code>aws-auth</code> ConfigMap was.</li>
+      <li>Reach the cluster with a kubeconfig file that belongs to one environment.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#arch">Your Mac is arm64. The node isn't</a></li>
+        <li><a href="#login">Log in to ECR</a></li>
+        <li><a href="#push">Build and push both architectures</a></li>
+        <li><a href="#tags">Immutable tags, and digests</a></li>
+        <li><a href="#access">Who can reach the cluster</a></li>
+        <li><a href="#kubeconfig">A kubeconfig per environment</a></li>
+        <li><a href="#keep">Tear down now or keep it running</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="arch">Your Mac is arm64. The node isn't</h2>
+    <p>On kind this never came up. The kind node is a container on your Mac, so it has your Mac's CPU architecture, and the images you built locally matched it.</p>
+    <p>EKS is different. Auto Mode's <code>general-purpose</code> node pool <a href="https://docs.aws.amazon.com/eks/latest/userguide/set-builtin-node-pools.html">uses only the amd64 architecture</a>. In the test run the node it started was a <code>c6a.large</code>, which is amd64. Containers share the host's kernel, so <a href="https://docs.docker.com/build/building/multi-platform/">the code inside has to match the host's architecture</a>.</p>
+    <p>Try the combinations.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="arch-title" id="arch-sim">
+      <p class="tool-frame__title">
+        <span id="arch-title">Will the container start?</span>
+        <span class="tag">Simulation</span>
+      </p>
+      <p><strong>The image was built for</strong></p>
+      <div class="btn-row" role="group" aria-label="Image platforms" data-group="image">
+        <button class="btn" type="button" data-value="arm64" aria-pressed="true">linux/arm64 only</button>
+        <button class="btn" type="button" data-value="amd64" aria-pressed="false">linux/amd64 only</button>
+        <button class="btn" type="button" data-value="both" aria-pressed="false">both, as one image</button>
+      </div>
+      <p><strong>The node is</strong></p>
+      <div class="btn-row" role="group" aria-label="Node architecture" data-group="node">
+        <button class="btn" type="button" data-value="amd64" aria-pressed="true">amd64 · EKS general-purpose pool</button>
+        <button class="btn" type="button" data-value="arm64" aria-pressed="false">arm64 · kind on your Mac</button>
+      </div>
+      <p class="verdict" id="arch-verdict" role="status" aria-live="polite"></p>
+      <p class="tool-frame__status" id="arch-detail"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>"Both, as one image" is the answer that works everywhere. A multi-platform image is a <a href="https://docs.docker.com/build/building/multi-platform/">manifest list that points at one image per platform</a>. Each node asks for the name and gets the variant for its own architecture. ECR <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-multi-architecture-image.html">stores manifest lists</a> like any other registry.</p>
+
+    <h2 id="login">Log in to ECR</h2>
+    <p>ECR is a private registry, so Docker needs a credential. You don't create one. The AWS CLI trades your IAM identity for a temporary registry password.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">REGISTRY=$(terraform -chdir=infra/bootstrap output -raw ecr_registry)
+aws ecr get-login-password --region us-west-2 \
+  | docker login --username AWS --password-stdin "$REGISTRY"</code></pre>
+    </figure>
+
+    <p>The username is always <code>AWS</code>. The password is a token from <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html"><code>get-login-password</code>, valid for 12 hours</a> in the Region that issued it. It grants nothing beyond what your IAM permissions already allow.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>This is the same ECR you push to for ECS, and the same login. What changes is who pulls. In ECS the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">task execution role</a> pulls the image. On this cluster the node's IAM role does. The Terraform run in Lesson 2 attached <code>AmazonEC2ContainerRegistryPullOnly</code> to it, so you didn't write that.</p>
+    </aside>
+
+    <h2 id="push">Build and push both architectures</h2>
+    <p>Add this target to <code>project/Makefile</code>, after <code>kubeconfig</code>.</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (add)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile">images:
+	mkdir -p $(OUT)
+	aws ecr get-login-password --region $(REGION) | docker login --username AWS --password-stdin "$$($(TF_BOOT) output -raw ecr_registry)"
+	for svc in api worker; do \
+	  docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
+	    --tag "$$($(TF_BOOT) output -raw ecr_registry)/score-$$svc:$(TAG)" \
+	    --metadata-file $(OUT)/image-$$svc.json --push $(SERVICES)/$$svc || exit 1; \
+	  python3 -c "import json;print('score-$$svc', json.load(open('$(OUT)/image-$$svc.json'))['containerimage.digest'])"; \
+	done</code></pre>
+    </figure>
+
+    <p>The first recipe line is the login you just ran by hand. The loop builds and pushes each image.</p>
+    <ul>
+      <li><code>--platform linux/amd64,linux/arm64</code> builds the image twice and ties the results together as one manifest list. On an arm64 Mac the amd64 half is built under emulation, so the first build can be slow.</li>
+      <li><code>--provenance=false</code> turns off the <a href="https://docs.docker.com/build/metadata/attestations/">provenance attestation</a> that buildx can attach. Without it the repository holds just the manifest list and the two images, which is easier to read while you're learning.</li>
+      <li><code>--push</code> sends the result straight to ECR.</li>
+      <li><a href="https://docs.docker.com/reference/cli/docker/buildx/build/"><code>--metadata-file</code></a> writes a small JSON file about the build into <code>project/.generated/</code>. The <code>python3</code> line reads the image digest out of it and prints it. Lesson 7's deploy reads the same file.</li>
+    </ul>
+    <p><code>SERVICES</code> is <code>services</code> in your Makefile, so the build contexts are <code>services/api</code> and <code>services/worker</code>. If the target misbehaves, compare it with <code>solutions/module-04-eks/Makefile</code>, where only those two defaults differ.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make images TAG=0.1.0</code></pre>
+    </figure>
+
+    <p>The last line for each service is its name and a <code>sha256:</code> digest. Those two digests are what you'll deploy. Output from the very first push wasn't captured in the test run. This is the same step from a later run with tag <code>0.1.1</code>, when the layers were already cached.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ make images TAG=0.1.1
+score-api sha256:df5ee5a11b951f9eb7aef3df6ae3b15e530a9834c1f1d26a9870f79f0a476c96
+score-worker sha256:d85939b10b44ac177a7cc27a4b382c3a3f122cce568fc31c5c1d1ac4b4946219</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <p>To see the two platforms inside one tag, ask the registry.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">docker buildx imagetools inspect "$REGISTRY/score-api:0.1.0"</code></pre>
+    </figure>
+
+    <p>No captured output for this one. Look for two manifests, one with <code>linux/amd64</code> and one with <code>linux/arm64</code>, under a single digest.</p>
+
+    <h2 id="tags">Immutable tags, and digests</h2>
+    <p>In Lesson 1 you created the repositories with <code>image_tag_mutability = "IMMUTABLE"</code>. Here's what that looks like from the pushing side. In the test run, <code>make images</code> was run a second time with a tag that already existed.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ make images TAG=0.1.0   (same tag again)
+#17 ERROR: failed to push 111122223333.dkr.ecr.us-west-2.amazonaws.com/score-worker:0.1.0: unknown: The image tag '0.1.0' already exists in the 'score-worker' repository and cannot be overwritten because the tag is immutable.
+ERROR: failed to build: failed to solve: failed to push 111122223333.dkr.ecr.us-west-2.amazonaws.com/score-worker:0.1.0: unknown: The image tag '0.1.0' already exists in the 'score-worker' repository and cannot be overwritten because the tag is immutable.
+make: *** [images] Error 1</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24. The account ID is a placeholder.</p>
+    </figure>
+
+    <p>ECR <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">rejects a push to a tag that's already in the repository</a>. That's the feature working. <code>0.1.0</code> can never quietly become different code. The fix is always a new tag. You'll cause this error yourself in Lesson 7, when you ship a change.</p>
+
+    <h3>Why the chart uses the digest anyway</h3>
+    <p>A tag is a name someone chose. A digest is <a href="https://kubernetes.io/docs/concepts/containers/images/">a hash of the image's content, and it's immutable</a> by definition. Your chart from Module 3 already prefers it.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/chart/score-tracker/templates/_helpers.tpl</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- if .image.digest -}}
+{{ .image.repository }}@{{ .image.digest }}
+{{- else -}}
+{{ .image.repository }}:{{ .root.Values.image.tag | default .root.Chart.AppVersion }}
+{{- end -}}
+{{- end -}}
+</code></pre>
+    </figure>
+
+    <p>With a digest set, the Pod spec says <code>score-api@sha256:...</code> and the tag isn't used at all. Immutable tags protect the registry. The digest protects the deployment, and it's the thing you'll promote from staging to prod in Module 6.</p>
+
+    <hr class="divider">
+
+    <h2 id="access">Who can reach the cluster</h2>
+    <p>Being an admin of the AWS account doesn't make you an admin of the cluster. There are two separate questions.</p>
+    <ol>
+      <li><strong>Can this IAM principal call the EKS API?</strong> That's ordinary IAM. You need it to look the cluster up.</li>
+      <li><strong>What may this IAM principal do inside Kubernetes?</strong> That's decided by the cluster.</li>
+    </ol>
+    <p>EKS answers the second question with <a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">access entries</a>. An access entry names an IAM role or user. Permissions get attached to it in one of two ways:</p>
+    <ul>
+      <li>an <a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">access policy</a>, which is a set of Kubernetes permissions that AWS maintains, such as <code>AmazonEKSClusterAdminPolicy</code> or <code>AmazonEKSViewPolicy</code>;</li>
+      <li>or a Kubernetes group name, which you then give permissions with RBAC. Module 5 does this for a team.</li>
+    </ul>
+    <p>You already have one. <code>enable_cluster_creator_admin_permissions = true</code> in <code>cluster.tf</code> made an access entry for whoever ran the apply, with the cluster admin policy. Look at it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">aws eks list-access-entries --cluster-name scores-staging --region us-west-2</code></pre>
+    </figure>
+
+    <p>The output is a list of IAM ARNs with your account ID in them, so none is printed here. Expect your own role or user. EKS may list entries of its own as well. In the test run's plan, these were the two resources that line of Terraform produced:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, two lines of the plan</span>
+      </header>
+      <pre><code>  # module.cluster.module.eks.aws_eks_access_entry.this["cluster_creator"] will be created
+  # module.cluster.module.eks.aws_eks_access_policy_association.this["cluster_creator_admin"] will be created</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">What you'll see in older clusters</span>
+      <p>Before access entries, the mapping from IAM to Kubernetes lived in a ConfigMap named <code>aws-auth</code> in <code>kube-system</code>. One bad edit to that YAML could lock everyone out. AWS now says <a href="https://docs.aws.amazon.com/eks/latest/userguide/auth-configmap.html">the <code>aws-auth</code> ConfigMap is deprecated</a> and recommends access entries. If you join a team that still has it, that's a migration waiting to happen, and now you know both sides.</p>
+    </aside>
+
+    <p>There's no "In ECS terms" for this part. ECS has one layer: IAM decides everything. Kubernetes has its own permission system inside the cluster, so EKS needs a bridge between the two.</p>
+
+    <h2 id="kubeconfig">A kubeconfig per environment</h2>
+    <p>You added the <code>kubeconfig</code> target in Lesson 2. Run it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make kubeconfig ENV=staging</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Added new context staging to /path/to/learn-kubernetes/project/.generated/staging.kubeconfig</code></pre>
+      <p class="code-block__note">From the test run, with the path shortened.</p>
+    </figure>
+
+    <p><a href="https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html"><code>aws eks update-kubeconfig</code></a> writes the cluster's endpoint and certificate authority into a kubeconfig file. For authentication it tells kubectl to run <code>aws eks get-token</code> each time. So the file holds no long-lived secret. Whoever your AWS CLI is at that moment is who kubectl is.</p>
+
+    <h3>Why not the default file</h3>
+    <p>By default kubectl reads <a href="https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/"><code>~/.kube/config</code></a>, and <code>update-kubeconfig</code> would merge the new cluster into it. Then one file holds kind, staging, and later prod, with a single "current context" that every terminal shares. That's how people run the right command against the wrong cluster.</p>
+    <p>The Makefile avoids it with one line you wrote in Lesson 1:</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (already there)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile"># A kubeconfig per environment, so nothing here can touch another cluster.
+export KUBECONFIG := $(OUT)/$(ENV).kubeconfig</code></pre>
+    </figure>
+
+    <p>The AWS CLI and kubectl both honour the <code>KUBECONFIG</code> environment variable. So <code>make kubeconfig ENV=staging</code> writes <code>.generated/staging.kubeconfig</code>, and every kubectl or helm call the Makefile makes for staging can only see staging. <code>.generated/</code> is gitignored.</p>
+    <p>For your own terminal, opt in per window.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/, this terminal only</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">export KUBECONFIG=$PWD/.generated/staging.kubeconfig
+kubectl config get-contexts
+kubectl get nodes
+kubectl get namespaces</code></pre>
+    </figure>
+
+    <p>You should see one context named <code>staging</code>. <code>kubectl get nodes</code> finds nothing, because Auto Mode starts a node only when a Pod needs one. In the test run the first node appeared only after the first Pods were created, in Lesson 7. An empty cluster has no nodes to pay for.</p>
+    <p>Open a second terminal and run <code>kubectl config get-contexts</code> there. It still shows <code>kind-scores</code>, because that window never set the variable.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ If kubectl is refused</span>
+      <p>An authorization error here usually means kubectl is running as a different IAM identity than the one that created the cluster. Compare <code>aws sts get-caller-identity</code> with the access entries you listed above. The identity has to match an entry.</p>
+    </aside>
+
+    <h2 id="keep">Tear down now or keep it running</h2>
+    <ul>
+      <li><strong>Carrying on today?</strong> Keep it.</li>
+      <li><strong>Stopping?</strong> Run <code>make down ENV=staging</code> from <code>project/</code>.</li>
+    </ul>
+    <p><code>down</code> removes the cluster and its kubeconfig file. It doesn't touch ECR, so your pushed images and the digest files in <code>.generated/</code> are still good tomorrow. After a rebuild, run <code>make kubeconfig ENV=staging</code> again, because a new cluster has a new endpoint.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. An image built on an Apple silicon laptop with a plain <code>docker build</code> crash-loops on an EKS node, and it ran fine on kind. What's the likely cause?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>ECR changed the image when it was pushed.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>The image is arm64 only and the node is amd64.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>The node couldn't authenticate to ECR.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Build for both platforms and each node pulls the variant it can run." data-wrong="Not quite. An auth failure stops the pull, so the container never starts at all. Try the simulator again."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. The repository has immutable tags. Why does the chart still deploy by digest?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Digests pull faster than tags.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>ECR doesn't allow pulling by tag from a cluster.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The digest identifies the exact content, so the same bytes can be promoted from staging to prod.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The tag is a label. The digest is the artifact." data-wrong="Not quite. Pulling by tag works. Think about what you want to be certain of when prod runs 'the same image'."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. A new teammate has full IAM admin on the account, and kubectl refuses them. What's missing?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>An access entry for their IAM role, with an access policy or a group that grants Kubernetes permissions.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>A copy of your kubeconfig file.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>The cluster's root password.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. IAM gets them to the door. The access entry decides what they can do inside." data-wrong="Not quite. The kubeconfig holds no credential, and there's no root password. Look back at the two questions under Who can reach the cluster."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"How does someone get access to your EKS cluster, and how was it done before access entries?" Answer in under a minute, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>EKS nodes in the general-purpose pool are amd64. Build for <code>linux/amd64</code> and <code>linux/arm64</code> so one image name works on the node and on your Mac.</li>
+      <li><code>aws ecr get-login-password</code> gives Docker a 12-hour token from your IAM identity.</li>
+      <li>Immutable tags stop a version being overwritten. Digests pin the exact content, and the chart deploys by digest.</li>
+      <li>Access entries map IAM principals to Kubernetes permissions. The <code>aws-auth</code> ConfigMap is the deprecated way.</li>
+      <li>One kubeconfig file per environment, chosen with <code>KUBECONFIG</code>, keeps commands away from the wrong cluster.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m4-l3" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (11)</summary>
+      <ul>
+        <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html">Private registry authentication in Amazon ECR</a>. Amazon Web Services, Amazon ECR User Guide. <code>get-login-password</code> and the 12-hour token.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/docker-push-multi-architecture-image.html">Pushing a multi-architecture image to an Amazon ECR private repository</a>. Amazon Web Services, Amazon ECR User Guide. Manifest lists.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. Amazon Web Services, Amazon ECR User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/set-builtin-node-pools.html">Enable or Disable Built-in NodePools</a>. Amazon Web Services, Amazon EKS User Guide. The general-purpose pool uses amd64 only.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html">Grant IAM users access to Kubernetes with EKS access entries</a>. Amazon Web Services, Amazon EKS User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">Review access policy permissions</a>. Amazon Web Services, Amazon EKS User Guide. The AWS-maintained access policies.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auth-configmap.html">Grant IAM users access to Kubernetes with a ConfigMap</a>. Amazon Web Services, Amazon EKS User Guide. The deprecation notice for <code>aws-auth</code>.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html">Connect kubectl to an EKS cluster by creating a kubeconfig file</a>. Amazon Web Services, Amazon EKS User Guide. <code>update-kubeconfig</code> and <code>get-token</code>.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/">Organizing Cluster Access Using kubeconfig Files</a>. The Kubernetes Authors, kubernetes.io. The default file and the <code>KUBECONFIG</code> variable.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/containers/images/">Images</a>. The Kubernetes Authors, kubernetes.io. Tags and digests.</li>
+        <li><a href="https://docs.docker.com/build/building/multi-platform/">Multi-platform builds</a>. Docker, Docker documentation. Why architecture matters, and how a multi-platform image is structured.</li>
+      </ul>
+      <p>Also linked:</p>
+      <ul>
+        <li><a href="https://docs.docker.com/build/metadata/attestations/">Build attestations</a>.</li>
+        <li><a href="https://docs.docker.com/reference/cli/docker/buildx/build/">docker buildx build</a> (Docker documentation).</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">Amazon ECS task IAM role</a> (ECS Developer Guide).</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-04-eks/lesson-02-staging-cluster.html">← The staging cluster with EKS Auto Mode</a>
+      <a class="btn" href="../module-04-eks/lesson-04-rds-secrets-manager.html">RDS and Secrets Manager →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-makefile.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var state = { image: "arm64", node: "amd64" };
+  var verdict = document.getElementById("arch-verdict");
+  var detail = document.getElementById("arch-detail");
+
+  function render() {
+    var ok = state.image === "both" || state.image === state.node;
+    verdict.setAttribute("data-state", ok ? "ok" : "bad");
+    if (ok && state.image === "both") {
+      verdict.textContent = "✓ Starts. The node pulls the " + state.node + " variant from the manifest list.";
+      detail.textContent = "One image name works on EKS and on your Mac. This is what make images builds.";
+    } else if (ok) {
+      verdict.textContent = "✓ Starts. The image and the node are both " + state.node + ".";
+      detail.textContent = state.node === "arm64"
+        ? "This is what you had on kind in Modules 1 to 3. It only works because the node is your Mac."
+        : "Fine on this node. The same image would fail on an arm64 node, including kind on your Mac.";
+    } else {
+      verdict.textContent = "✕ Doesn't start. The image is " + state.image + " and the node is " + state.node + ".";
+      detail.textContent = "The pull succeeds, because the registry doesn't care. The container then fails as soon as it's started, and the Pod goes into a crash loop.";
+    }
+  }
+
+  document.querySelectorAll("#arch-sim [data-group]").forEach(function (group) {
+    var name = group.getAttribute("data-group");
+    var btns = group.querySelectorAll("button");
+    btns.forEach(function (b) {
+      b.addEventListener("click", function () {
+        state[name] = b.getAttribute("data-value");
+        btns.forEach(function (o) { o.setAttribute("aria-pressed", o === b ? "true" : "false"); });
+        render();
+      });
+    });
+  });
+  render();
+
+  /* One button per choice; the matching panel is shown and the rest hidden. */
+  document.querySelectorAll("[data-pick]").forEach(function (root) {
+    var btns = root.querySelectorAll("button[data-key]");
+    var panels = root.querySelectorAll("[data-panel]");
+    function show(key) {
+      btns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-key") === key ? "true" : "false"); });
+      panels.forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== key; });
+    }
+    btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-key")); }); });
+    show(btns[0].getAttribute("data-key"));
+  });
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

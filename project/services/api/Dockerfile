@@ -1,0 +1,11 @@
+FROM node:24-alpine
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY src ./src
+
+# The image's built-in unprivileged user.
+USER node
+CMD ["node", "src/main.ts"]

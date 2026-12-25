@@ -1,0 +1,27 @@
+# One Application is one deployed copy of the chart. Argo CD renders the chart
+# at this Git revision with these values, compares the result with the
+# cluster, and closes the gap.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: scores-staging
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # Replace with your repository. A public repository needs no credentials.
+    repoURL: https://github.com/OWNER/REPO.git
+    targetRevision: main
+    path: project/chart/score-tracker
+    helm:
+      releaseName: scores
+      valueFiles:
+        # Relative to the chart: project/deploy/staging.yaml
+        - ../../deploy/staging.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gitops-staging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

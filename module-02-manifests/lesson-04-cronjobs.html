@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CronJobs for scores and standings · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 2 · The project on raw manifests</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 4</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 2 · Lesson 4</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>CronJobs for scores and standings</h1>
+    <p>The api serves an empty page. This lesson fills it. You'll schedule the worker, run it by hand against the live feed, and read about the two bugs that the first real run found.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Postgres and the api are running, and the page answers through the Gateway. The worker image is on the node and has never run. This lesson writes <code>project/k8s/40-worker.yaml</code>, the last manifest of the project.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Explain how a CronJob, a Job, and a Pod relate, and which one retries.</li>
+      <li>Read a cron schedule with a time zone, and say what each safety field on a CronJob is for.</li>
+      <li>Run a CronJob's work right now, without waiting for the schedule.</li>
+      <li>Diagnose a Job that can't start and a Job that ran out of time.</li>
+      <li>Explain why every scheduled job must be safe to run twice, with two real examples.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#jobs">Job and CronJob</a></li>
+        <li><a href="#manifest">Write the first CronJob</a></li>
+        <li><a href="#second">The second one is three lines different</a></li>
+        <li><a href="#overlap">What happens when a run overlaps the next</a></li>
+        <li><a href="#early">Run one too early, on purpose</a></li>
+        <li><a href="#key">The feed key</a></li>
+        <li><a href="#now">Run them now</a></li>
+        <li><a href="#taught">What the first live run taught</a></li>
+        <li><a href="#gently">Poll gently</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="jobs">Job and CronJob</h2>
+    <p>A Deployment keeps Pods running forever. Some work isn't like that. Fetching scores starts, does its thing, and ends. The object for work that ends is a <a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Job</a>: it creates Pods and retries them until a set number finish successfully.</p>
+    <p>A <a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a> is one level up. It creates a new Job each time its schedule comes round. It's the same ownership chain you saw in Module 1, with different controllers.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>CronJob</strong> You write this. A schedule, some safety rules, and a template for a Job.<span class="chain__owns">creates a Job per scheduled time</span></li>
+        <li><strong>Job</strong> One run. Knows how many retries it's allowed and how long it may take.<span class="chain__owns">creates a Pod per attempt</span></li>
+        <li><strong>Pod</strong> One attempt. The container runs, exits, and isn't restarted.<span class="chain__owns">exit code 0 means the Job is done</span></li>
+      </ol>
+      <figcaption class="figure__caption">Read it left to right. Retries belong to the Job. The schedule belongs to the CronJob. When a run fails, you'll look at all three.</figcaption>
+    </figure>
+
+    <p>The worker is one image that does two jobs, picked by an environment variable. <code>JOB=scores</code> fetches games and writes alerts. <code>JOB=standings</code> fetches the table. So you need two CronJobs that differ in a schedule and one variable.</p>
+
+    <h2 id="manifest">Write the first CronJob</h2>
+    <p>Create <code>project/k8s/40-worker.yaml</code>. The first CronJob comes in four pieces. Start with the part that's new: the schedule and its safety rules.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/40-worker.yaml · part 1 of 4</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml"># Two CronJobs from one image. JOB picks which one runs.
+# The feed key lives in a Secret named "feed" that you create by hand:
+#   kubectl -n scores create secret generic feed --from-literal=key=&lt;the key&gt;
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: scores
+  namespace: scores
+  labels:
+    app.kubernetes.io/name: worker
+spec:
+  schedule: "15 */4 * * *"
+  timeZone: America/Los_Angeles
+  # If a run is still going when the next is due, skip the new one.
+  concurrencyPolicy: Forbid
+  # A run that can't start within 10 minutes of its time is skipped, not queued.
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3</code></pre>
+    </figure>
+
+    <p>Each of the six fields answers a question you'd otherwise find out the hard way.</p>
+    <ul>
+      <li><strong><code>schedule</code></strong> is standard cron: minute, hour, day of month, month, day of week. <code>15 */4 * * *</code> means minute 15 of every fourth hour, so 00:15, 04:15, 08:15, and so on. Six runs a day.</li>
+      <li><strong><code>timeZone</code></strong> says which clock that is. Without it, the schedule is read in <a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">the time zone of the cluster's controller manager</a>, which may not be the clock you meant.</li>
+      <li><strong><code>concurrencyPolicy: Forbid</code></strong> skips a new run if the last one is still going. The default is <code>Allow</code>.</li>
+      <li><strong><code>startingDeadlineSeconds: 600</code></strong> gives a run ten minutes to start. After that the CronJob <a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">skips that run and keeps the future ones</a>. On a laptop that sleeps, this stops a stale run firing hours late.</li>
+      <li><strong>The two history limits</strong> say how many finished Jobs to keep, successful and failed. The defaults are 3 and 1. This course keeps three failures, because the failed ones are the ones you'll want to read.</li>
+    </ul>
+
+    <p>Next comes the template for each Job, and the top of its Pod.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/40-worker.yaml · part 2 of 4</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: worker
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault</code></pre>
+    </figure>
+
+    <p>Count the nesting: a CronJob's <code>spec</code> holds a <code>jobTemplate</code>, whose <code>spec</code> holds a Pod <code>template</code>, which has its own <code>spec</code>. Three specs, one per object in the chain. Most CronJob typos are a field at the wrong level.</p>
+    <ul>
+      <li><strong><code>backoffLimit: 2</code></strong> allows two retries after a failed attempt, with a <a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">growing delay between them</a>. The default is 6, which is a lot of extra calls to someone else's feed.</li>
+      <li><strong><code>activeDeadlineSeconds: 180</code></strong> is a time limit on the whole Job, retries included. When it's reached, the Job's Pods are stopped and the Job is marked failed. It <a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">takes precedence over <code>backoffLimit</code></a>.</li>
+      <li><strong><code>restartPolicy: Never</code></strong> matters when a run fails. A Job's Pod may only use <code>Never</code> or <code>OnFailure</code>. With <code>Never</code>, a failed attempt stays behind as a failed Pod and the retry is a new Pod, so the logs of the failure are still there to read.</li>
+    </ul>
+    <p>The <code>securityContext</code> is the same one the api has. The rest of the Pod is familiar too.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/40-worker.yaml · part 3 of 4</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">          containers:
+            - name: worker
+              image: score-worker:0.1.0
+              envFrom:
+                - configMapRef:
+                    name: scores-common
+                - configMapRef:
+                    name: league-pwhl
+              env:
+                - name: JOB
+                  value: scores
+                - name: FEED_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: feed
+                      key: key
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres
+                      key: password</code></pre>
+    </figure>
+
+    <p>The worker reads the shared ConfigMap and the league's, where the api read the shared one and its own. <code>JOB</code> is set right here, because it's the one value that differs between the two CronJobs. And there are two Secrets now: the database password you made in Lesson 2, and a <code>feed</code> Secret that doesn't exist yet.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/40-worker.yaml · part 4 of 4</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">              resources:
+                requests:
+                  cpu: 50m
+                  memory: 96Mi
+                limits:
+                  memory: 192Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]</code></pre>
+    </figure>
+
+    <p>This Pod has no ports, no probes, and no Service. Nothing calls a Job, and nothing needs to ask whether it's ready. It runs and exits, and its exit code is the health check.</p>
+
+    <h2 id="second">The second one is three lines different</h2>
+    <p>Add a line with <code>---</code>, then paste a copy of everything from <code>apiVersion: batch/v1</code> down. Leave the three comment lines at the top of the file where they are. In the copy, change three lines.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · the second CronJob in 40-worker.yaml</span>
+      </header>
+      <pre><code>metadata:
+<span class="diff-del">-  name: scores</span><span class="diff-add">+  name: standings</span>  namespace: scores
+...
+spec:
+<span class="diff-del">-  schedule: "15 */4 * * *"</span><span class="diff-add">+  schedule: "45 7,23 * * *"</span>  timeZone: America/Los_Angeles
+...
+                - name: JOB
+<span class="diff-del">-                  value: scores</span><span class="diff-add">+                  value: standings</span></code></pre>
+    </figure>
+
+    <p><code>45 7,23 * * *</code> is 07:45 and 23:45 Pacific: once before the day's games and once after the evening ones. Standings change slowly, so two runs a day is plenty. In the copy you can also drop the two explanatory comments above <code>concurrencyPolicy</code> and <code>startingDeadlineSeconds</code>, as the solution file does.</p>
+    <p>You copied about sixty lines to change three. That's the problem Helm solves in Module 3.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">If you get stuck</span>
+      <p>The tested version is <code>solutions/module-02-manifests/k8s/40-worker.yaml</code>. Indentation is the usual culprit here, because the container sits six levels deep. Run <code>diff</code> against the solution when something won't apply. Write your own first.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="overlap">What happens when a run overlaps the next</h2>
+    <p>A scores run normally takes seconds. Suppose one hangs, on a slow feed or a locked table. Four hours later the schedule comes round again. <code>concurrencyPolicy</code> decides what happens then, and <code>activeDeadlineSeconds</code> prevents the overlap. Try the combinations.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="cp-title">
+      <p class="tool-frame__title">
+        <span id="cp-title">Three scheduled runs, one of them stuck</span>
+        <span class="tag">Simulation, rules from the CronJob docs</span>
+      </p>
+
+      <p><strong>concurrencyPolicy</strong></p>
+      <div class="btn-row" role="group" aria-label="concurrencyPolicy" id="cp-policy">
+        <button class="btn" type="button" data-value="Allow" aria-pressed="false">Allow (the default)</button>
+        <button class="btn" type="button" data-value="Forbid" aria-pressed="true">Forbid</button>
+        <button class="btn" type="button" data-value="Replace" aria-pressed="false">Replace</button>
+      </div>
+      <div class="btn-row">
+        <label class="switch"><input type="checkbox" id="cp-hang" checked> The 12:15 run hangs</label>
+        <label class="switch"><input type="checkbox" id="cp-deadline"> activeDeadlineSeconds: 180 is set</label>
+      </div>
+
+      <ol class="timeline" id="cp-timeline"></ol>
+
+      <div class="readout">
+        <span><strong id="cp-started">0</strong>runs started</span>
+        <span><strong id="cp-skipped">0</strong>runs skipped</span>
+        <span><strong id="cp-peak">0</strong>most running at once</span>
+      </div>
+      <p class="tool-frame__status" id="cp-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>The three policies are <a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">defined in the CronJob docs</a>. <code>Allow</code> lets runs pile up. <code>Forbid</code> skips the new run. <code>Replace</code> stops the old run and starts the new one.</p>
+    <p>None of them is right on its own. With <code>Forbid</code> and no deadline, one stuck run silently blocks every run after it. That's why the manifest has both: the deadline guarantees a run is over long before the next is due, and <code>Forbid</code> is the backstop if that's ever not true.</p>
+
+    <h2 id="early">Run one too early, on purpose</h2>
+    <p>Apply the file and look at what you've scheduled.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f 40-worker.yaml
+kubectl -n scores get cronjobs</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>cronjob.batch/scores created
+cronjob.batch/standings created
+NAME        SCHEDULE        TIMEZONE              SUSPEND   ACTIVE   LAST SCHEDULE   AGE
+scores      15 */4 * * *    America/Los_Angeles   False     0        &lt;none&gt;          0s
+standings   45 7,23 * * *   America/Los_Angeles   False     0        &lt;none&gt;          0s</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>Nothing runs yet, and you don't want to wait up to four hours to find out whether it works. <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/"><code>kubectl create job --from</code></a> makes a Job from a CronJob's template immediately. Do it now, before the <code>feed</code> Secret exists, and watch what a Job does when it can't start.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores create job scores-nosecret --from=cronjob/scores
+kubectl -n scores get jobs,pods -l job-name=scores-nosecret
+kubectl -n scores describe pod -l job-name=scores-nosecret</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, with describe trimmed to its events</span>
+      </header>
+      <pre><code>job.batch/scores-nosecret created
+NAME                        STATUS    COMPLETIONS   DURATION   AGE
+job.batch/scores-nosecret   Running   0/1           6s         6s
+
+NAME                        READY   STATUS                       RESTARTS   AGE
+pod/scores-nosecret-gpzll   0/1     CreateContainerConfigError   0          6s
+
+  Normal   Scheduled  6s               default-scheduler  Successfully assigned scores/scores-nosecret-gpzll to scores-control-plane
+  Normal   Pulled     5s (x2 over 5s)  kubelet            spec.containers{worker}: Container image "score-worker:0.1.0" already present on machine and can be accessed by the pod
+  Warning  Failed     5s (x2 over 5s)  kubelet            spec.containers{worker}: Error: secret "feed" not found</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p><code>CreateContainerConfigError</code> means the kubelet couldn't assemble the container's configuration. The event says why. Two more things are in that output. The Job says <code>Running</code>, which only means it has an active Pod. And the container never started, so no request went to the feed and there are no logs to read. The answer is in the events.</p>
+    <p>Leave it there. It has three minutes to live, and you have a key to fetch.</p>
+
+    <h2 id="key">The feed key</h2>
+    <p>The league's website loads its scores from the same feed the worker uses, and it sends an access key with every request. That's the key you need. Nobody publishes documentation for it, so here's how to find it.</p>
+    <ol>
+      <li>Open the PWHL's website in your browser and go to its scores page.</li>
+      <li>Open the developer tools and switch to the Network tab. Reload the page.</li>
+      <li>Filter the requests for <code>hockeytech</code>. You'll see calls to <code>/feed/index.php</code> on <code>lscluster.hockeytech.com</code>.</li>
+      <li>Select one and look at its query string. The value of the <code>key</code> parameter is the feed key.</li>
+    </ol>
+    <p>Keep it in <code>project/services/.env.local</code>, which the repository's <code>.gitignore</code> already excludes. It isn't your secret, and it isn't a public API either, so it shouldn't end up in a public repository under your name.</p>
+    <p>Now put it in the cluster. This version of the command reads the key from the keyboard without showing it, so it stays out of your shell history as well.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">read -rs FEED_KEY        # paste the key, then press Enter. Nothing is shown.
+kubectl -n scores create secret generic feed --from-literal=key="$FEED_KEY"
+unset FEED_KEY</code></pre>
+      <p class="code-block__note">Prints <code>secret/feed created</code>.</p>
+    </figure>
+
+    <p>By now the early Job has run out of time. Look at it again.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores get jobs
+kubectl -n scores describe job scores-nosecret</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, with describe trimmed to its events</span>
+      </header>
+      <pre><code>NAME              STATUS   COMPLETIONS   DURATION   AGE
+scores-nosecret   Failed   0/1           3m21s      3m21s
+
+  Type     Reason            Age    From            Message
+  ----     ------            ----   ----            -------
+  Normal   SuccessfulCreate  3m21s  job-controller  Created pod: scores-nosecret-gpzll
+  Normal   SuccessfulDelete  21s    job-controller  Deleted pod: scores-nosecret-gpzll
+  Warning  DeadlineExceeded  20s    job-controller  Job was active longer than specified deadline</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>That's <code>activeDeadlineSeconds: 180</code> at work. Three minutes after it started, the Job controller deleted the stuck Pod and marked the Job <code>Failed</code> with the reason <code>DeadlineExceeded</code>. Without the deadline, that Pod would have sat there until someone noticed, and with <code>Forbid</code> it would have blocked every scheduled run behind it.</p>
+    <p>Creating the Secret late didn't rescue it. A failed Job stays failed. Delete it with <code>kubectl -n scores delete job scores-nosecret</code>.</p>
+
+    <h2 id="now">Run them now</h2>
+    <p>With both Secrets in place, run each job once by hand. Standings first, so the scores run can quote them. Give the first Job a few seconds to finish before you start the second.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores create job standings-first --from=cronjob/standings
+kubectl -n scores wait --for=condition=complete job/standings-first --timeout=120s
+kubectl -n scores logs job/standings-first
+
+kubectl -n scores create job scores-first --from=cronjob/scores
+kubectl -n scores wait --for=condition=complete job/scores-first --timeout=120s
+kubectl -n scores logs job/scores-first</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, the two logs</span>
+      </header>
+      <pre><code>standings: stored 12 teams for pwhl
+
+scores: stored 55 games for pwhl (backfill)
+[notify] Seattle Torrent 5, Boston Fleet 0 (Final)
+Seattle Torrent beat Boston Fleet 5-0 at home.
+Final, Wednesday, December 23.
+
+Seattle Torrent: 1st in the Western Conference, 12 points in 5 games.</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24, where the scores Job had a different name. Your counts depend on the day you run it.</p>
+    </figure>
+
+    <p>Read the scores log line by line.</p>
+    <ul>
+      <li><strong><code>(backfill)</code></strong> appears because the database had no games. On an empty database the worker loads the whole season. Later runs fetch a window of a few days.</li>
+      <li><strong><code>[notify]</code></strong> is the alert, written to the log because <code>NOTIFY_MODE</code> is <code>log</code>. You'll only see one if a followed team finished a game in the last 48 hours. Older finals from the backfill are marked as handled without an alert.</li>
+      <li><strong>The last line</strong> came from the standings table, which is why that job went first.</li>
+    </ul>
+
+    <p>Check the database, then the page.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores exec postgres-0 -- psql -U scores -d scores -Atc \
+  "select status, game_type, count(*) from games group by 1,2"
+GW=$(kubectl -n scores get gateway scores -o jsonpath='{.status.addresses[0].value}')
+curl -s "http://$GW/api/standings"</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, with the JSON trimmed</span>
+      </header>
+      <pre><code>final|regular|29
+scheduled|regular|26
+{"standings":[{"teamCode":"BOS","teamName":"Boston Fleet","conference":"Eastern Conference","conferenceRank":1,"gamesPlayed":6,"points":11,"regulationWins":3,...</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24.</p>
+    </figure>
+
+    <p>Open the Gateway's address in your browser. The page has results, upcoming games, and standings, with Seattle highlighted. Every part of the app is now running from manifests you wrote.</p>
+
+    <hr class="divider">
+
+    <h2 id="taught">What the first live run taught</h2>
+    <p>The worker had tests, and they passed. The first run on a real cluster still found two bugs. Both are the same kind of bug, and it's the kind scheduled jobs are known for.</p>
+
+    <h3>Story one: two Jobs, one empty database</h3>
+    <p>On the first attempt, the scores and standings Jobs were created at the same moment. Each one starts by creating its tables if they don't exist. Here's what came back.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n scores logs scores-first-9lx28
+duplicate key value violates unique constraint "pg_type_typname_nsp_index"
+$ kubectl -n scores get pods
+scores-first-9lx28      0/1   Error       0     15s
+scores-first-dww7k      0/1   Completed   0     4s
+standings-first-d6lz5   0/1   Completed   0     15s</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24, before the fix. The Pod list is trimmed to the Job Pods.</p>
+    </figure>
+
+    <p>Both processes asked Postgres to create the same table in the same instant. <code>CREATE TABLE IF NOT EXISTS</code> checks first and creates second, and two sessions can both pass the check. One of them lost.</p>
+    <p>Now look at the Pod list again, because it's the more important half. There are two <code>scores-first</code> Pods. The first failed, and about eleven seconds later the Job made a second attempt, which succeeded. <code>backoffLimit</code> did its job so well that <code>kubectl get jobs</code> would have shown a clean success.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Retries hide bugs</span>
+      <p>A Job that succeeds on its second attempt looks the same as one that succeeded on its first, unless you look at its Pods. When you check a run, check <code>kubectl get pods</code> for an <code>Error</code> next to the <code>Completed</code>. That's what <code>restartPolicy: Never</code> preserved for you.</p>
+    </aside>
+
+    <p>The fix is in <code>project/services/worker/src/db.ts</code>. Table creation now happens inside a transaction that first takes an <a href="https://www.postgresql.org/docs/18/explicit-locking.html">advisory lock</a>, a lock on a number the app chooses. The second process waits for the first to finish, then finds the tables already there.</p>
+
+    <figure class="code-block" data-lang="sql">
+      <header class="code-block__header">
+        <span class="code-block__lang">sql · excerpt from worker/src/db.ts</span>
+      </header>
+      <pre><code class="language-sql">BEGIN;
+SELECT pg_advisory_xact_lock(7426001);
+CREATE TABLE IF NOT EXISTS games (
+  -- columns left out here
+);
+COMMIT;</code></pre>
+    </figure>
+
+    <p>After the fix, the test started three Jobs at once on an empty database.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>scores-a-5cf28         0/1   Completed   0     5s
+scores-b-b565p         0/1   Completed   0     5s
+standings-a-pbx44      0/1   Completed   0     5s</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24, after the fix.</p>
+    </figure>
+
+    <h3>Story two: the alert that could be sent twice</h3>
+    <p>The scores job finds finished games that haven't been announced, sends an alert for each, and marks them announced. Read that sentence again as two processes running at once. Both find the same game. Both send. Then both mark it.</p>
+    <p>You might think <code>concurrencyPolicy: Forbid</code> rules that out. It doesn't. It only stops the CronJob's controller from starting a run. It can't stop you creating a Job by hand while a scheduled one is going. And the docs say plainly that a CronJob creates a Job <a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">approximately once per scheduled time</a>, that in some circumstances two might be created, and that Jobs should therefore be idempotent.</p>
+    <p>The fix is to claim before sending. One <code>UPDATE</code> sets the announced time only if it's still empty. The database lets exactly one process win that row.</p>
+
+    <figure class="code-block" data-lang="typescript">
+      <header class="code-block__header">
+        <span class="code-block__lang">typescript · excerpt from worker/src/db.ts</span>
+      </header>
+      <pre><code class="language-typescript">/** Claims a final for notification. False means another run already has it. */
+export async function claimFinal(db: pg.Pool, league: string, gameId: string): Promise&lt;boolean&gt; {
+  const { rowCount } = await db.query(
+    "UPDATE games SET notified_at = now() WHERE league = $1 AND game_id = $2 AND notified_at IS NULL",
+    [league, gameId],
+  );
+  return rowCount === 1;
+}</code></pre>
+    </figure>
+
+    <p>Two Jobs at once, after the fix. Both stored the games. One sent the alert.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>== scores-c
+scores: stored 33 games for pwhl
+[notify] Seattle Torrent 5, Boston Fleet 0 (Final)
+...
+== scores-d
+scores: stored 33 games for pwhl</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24. The rest of the alert is trimmed.</p>
+    </figure>
+
+    <h3>The rule both stories teach</h3>
+    <p class="pull-quote">A scheduled job will, one day, run twice or run alongside itself. Write every step so that's harmless.</p>
+    <p>The worker's ordinary writes were already safe. Each game is stored with an <a href="https://www.postgresql.org/docs/18/sql-insert.html"><code>INSERT ... ON CONFLICT DO UPDATE</code></a> keyed on the league and game ID, so storing the same game twice leaves one row. The two bugs were in the steps that weren't plain writes: creating the schema, and doing something in the outside world. Those are the places to look in your own jobs.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>A CronJob is an <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tasks-scheduled-eventbridge-scheduler.html">ECS scheduled task</a>: an EventBridge Scheduler schedule whose target runs a task. Its <a href="https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html">cron expression and time zone</a> map directly onto <code>schedule</code> and <code>timeZone</code>.</p>
+      <p>The idempotency rule comes with it. EventBridge Scheduler <a href="https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html">delivers at least once</a>, the same promise a CronJob makes. What you get here and would build yourself there is the Job layer: retries with a limit, a deadline for the whole run, and a record of each attempt you can inspect with one command.</p>
+    </aside>
+
+    <h2 id="gently">Poll gently</h2>
+    <p>The schedules run eight times a day in total, which is light. The manual runs are where it's easy to overdo it. Each <code>kubectl create job</code> is a real request to a feed that someone else pays for, with a key that isn't yours. Use manual runs to check your work, a few times a day at most, and don't loop them.</p>
+    <p>When you're away from the course for a while, pause both schedules. <code>suspend</code> is a field on the CronJob.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores patch cronjob scores standings -p '{"spec":{"suspend":true}}'
+kubectl -n scores get cronjobs</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>cronjob.batch/scores patched
+cronjob.batch/standings patched
+NAME        SCHEDULE        TIMEZONE              SUSPEND   ACTIVE   LAST SCHEDULE   AGE
+scores      15 */4 * * *    America/Los_Angeles   True      0        &lt;none&gt;          0s
+standings   45 7,23 * * *   America/Los_Angeles   True      0        &lt;none&gt;          0s</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>The same command with <code>false</code> turns them back on. Because this is a change made with <code>patch</code> and not in your file, the next <code>kubectl apply -f 40-worker.yaml</code> leaves it alone. The file never mentioned <code>suspend</code>, and <a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/">apply only manages the fields your file has set</a>. You'll see the other side of that behaviour in the next lesson.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. A CronJob has <code>concurrencyPolicy: Forbid</code> and no deadline on its Jobs. One run hangs. What happens at the next scheduled time?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>The hung run is stopped and a new one starts.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>The new run is skipped, and so is every run after it, for as long as the hung one is still active.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>A second run starts next to the hung one.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Forbid needs a deadline next to it, or one stuck run stops the schedule." data-wrong="Not quite. Set the simulator to Forbid with the deadline off and read the timeline."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. A Job's Pod shows <code>CreateContainerConfigError</code> and <code>kubectl logs</code> returns nothing useful. Where's the cause?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>In <code>kubectl logs --previous</code>.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>In the CronJob's schedule.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>In the Pod's events, from <code>kubectl describe pod</code>. The container never started, so it has no logs.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Here it was a Secret the Pod referenced that didn't exist." data-wrong="Not quite. Look at where the missing Secret showed up in the early run."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. <code>kubectl get jobs</code> shows last night's run as complete. Why might you still look at its Pods?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>A Job that failed once and succeeded on a retry reports success. The failed attempt's Pod and logs are still there.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Jobs report complete before their Pods finish.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Pods hold the schedule, so that's where the next run time is.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. That's how the table-creation race was found." data-wrong="Not quite. Reread story one, and count the scores-first Pods."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"You have a job that runs every few hours and sends a notification. What can go wrong, and how do you design for it?" Answer in under a minute, without notes. Cover overlap, retries, a run that hangs, and a run that happens twice. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>A CronJob makes Jobs on a schedule. A Job makes Pods and owns the retries. Set <code>timeZone</code>, or the schedule runs on the controller's clock.</li>
+      <li><code>concurrencyPolicy</code> decides what an overlap does. <code>activeDeadlineSeconds</code> makes sure a stuck run ends. Use both.</li>
+      <li><code>startingDeadlineSeconds</code> skips a run that's too late to be useful. <code>backoffLimit</code> caps retries.</li>
+      <li><code>kubectl create job --from=cronjob/NAME</code> runs the work now.</li>
+      <li>A container that can't be configured has events and no logs. A Job that retried has a failed Pod next to the successful one.</li>
+      <li>Scheduled jobs run twice sometimes. Claim before you act, and make writes idempotent.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m2-l4" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (7)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/">CronJob</a>. The Kubernetes Authors, kubernetes.io. Schedule syntax, time zones, concurrency policy, starting deadline, history limits, suspension, and the advice that Jobs be idempotent.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Jobs</a>. The Kubernetes Authors, kubernetes.io. <code>backoffLimit</code>, <code>activeDeadlineSeconds</code>, and the allowed restart policies.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/">kubectl create job</a>. The Kubernetes Authors, kubernetes.io. The <code>--from</code> flag.</li>
+        <li><a href="https://www.postgresql.org/docs/18/explicit-locking.html">Explicit Locking</a>. The PostgreSQL Global Development Group, postgresql.org. Advisory locks.</li>
+        <li><a href="https://www.postgresql.org/docs/18/sql-insert.html">INSERT</a>. The PostgreSQL Global Development Group, postgresql.org. <code>ON CONFLICT DO UPDATE</code>.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/tasks-scheduled-eventbridge-scheduler.html">Using Amazon EventBridge Scheduler to schedule Amazon ECS tasks</a>. Amazon Web Services, ECS Developer Guide. Scheduled tasks.</li>
+        <li><a href="https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html">What is Amazon EventBridge Scheduler?</a> Amazon Web Services, EventBridge Scheduler User Guide. At-least-once delivery and retries.</li>
+      </ul>
+      <p>Also linked: <a href="https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html">Schedule types in EventBridge Scheduler</a> (docs.aws.amazon.com) and <a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/">Declarative Management of Kubernetes Objects Using Configuration Files</a> (kubernetes.io). The two bug stories and their output come from this course's own test run. The fixes are in <code>project/services/worker/src/db.ts</code> and <code>main.ts</code>. Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-03-api-gateway-route.html">← The api behind a Gateway route</a>
+      <a class="btn" href="lesson-05-rollouts-break-and-fix.html">Rollouts, rollbacks, and break and fix →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-typescript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-sql.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  var policy = "Forbid";
+  var timeline = el("cp-timeline");
+
+  function entry(when, text) {
+    var li = document.createElement("li");
+    var t = document.createElement("time");
+    t.textContent = when;
+    var s = document.createElement("span");
+    s.textContent = text;
+    li.appendChild(t);
+    li.appendChild(s);
+    timeline.appendChild(li);
+  }
+
+  function render() {
+    var hang = el("cp-hang").checked;
+    var deadline = el("cp-deadline").checked;
+    var stuck = hang && !deadline;
+    var started = 1, skipped = 0, peak = 1, msg;
+    timeline.textContent = "";
+
+    entry("12:15", hang ? "The CronJob creates Job A. Its Pod starts and then hangs."
+                        : "The CronJob creates Job A. It finishes in a few seconds.");
+    if (hang && deadline) entry("12:18", "Job A reaches its 180 second deadline. Its Pod is deleted and the Job is marked Failed, DeadlineExceeded.");
+
+    if (!stuck) {
+      entry("16:15", "Nothing is running. The CronJob creates Job B. It finishes.");
+      entry("20:15", "Nothing is running. The CronJob creates Job C. It finishes.");
+      started = 3;
+      msg = hang
+        ? "The stuck run cost one update. The deadline ended it, so the policy never had to act."
+        : "No overlap, so all three policies behave the same. The policy only matters when something goes wrong.";
+    } else if (policy === "Allow") {
+      entry("16:15", "Job A is still running. Allow creates Job B next to it. B finishes. A is still stuck.");
+      entry("20:15", "Job A is still running. Allow creates Job C next to it.");
+      started = 3; peak = 2;
+      msg = "Every run started, and each one ran next to the stuck Job A. Two copies of the worker were writing at once. That's only safe if the work is idempotent.";
+    } else if (policy === "Forbid") {
+      entry("16:15", "Job A is still running. Forbid skips this run. It counts as missed.");
+      entry("20:15", "Job A is still running. Forbid skips this run too.");
+      skipped = 2;
+      msg = "Nothing overlapped, and nothing has updated since 12:15. One stuck run stopped the schedule, and no error was raised.";
+    } else {
+      entry("16:15", "Job A is still running. Replace deletes Job A and creates Job B. B finishes.");
+      entry("20:15", "Nothing is running. The CronJob creates Job C. It finishes.");
+      started = 3;
+      msg = "The stuck run was stopped when the next one was due, four hours later. That works, and it kills a run that was only slow, too.";
+    }
+
+    el("cp-started").textContent = started;
+    el("cp-skipped").textContent = skipped;
+    el("cp-peak").textContent = peak;
+    el("cp-msg").textContent = msg;
+  }
+
+  el("cp-policy").addEventListener("click", function (e) {
+    var btn = e.target.closest("button");
+    if (!btn) return;
+    policy = btn.getAttribute("data-value");
+    el("cp-policy").querySelectorAll("button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+    });
+    render();
+  });
+  el("cp-hang").addEventListener("change", render);
+  el("cp-deadline").addEventListener("change", render);
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

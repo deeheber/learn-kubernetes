@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ConfigMaps, Secrets, namespaces, and labels · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 1 · Building blocks</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 3</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 1 · Lesson 3</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>ConfigMaps, Secrets, namespaces, and labels</h1>
+    <p>The same image should run in every environment. What changes is what you hand it, where you put it, and how other objects find it. This lesson covers those three.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 2 gave you Pods, a Deployment, and a Service wired together by labels. You cleaned up at the end, so the <code>m1-lab</code> namespace is empty. Same kind cluster, new scratch folder for this lesson's files.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Give a container configuration as environment variables and as files.</li>
+      <li>Explain why editing a ConfigMap doesn't change a running app's environment.</li>
+      <li>Say what a Secret protects against, what it doesn't, and what does.</li>
+      <li>Say what a namespace isolates and what it leaves shared.</li>
+      <li>Select objects by label, and tell a label from an annotation.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#configmap">A ConfigMap, used two ways</a></li>
+        <li><a href="#change">Change it and see what moves</a></li>
+        <li><a href="#secret">Secrets</a></li>
+        <li><a href="#namespaces">Namespaces</a></li>
+        <li><a href="#labels">Labels and selectors</a></li>
+        <li><a href="#playground">Selector playground</a></li>
+        <li><a href="#annotations">Annotations</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="configmap">A ConfigMap, used two ways</h2>
+    <p>A ConfigMap holds <a href="https://kubernetes.io/docs/concepts/configuration/configmap/">non-confidential data as key-value pairs</a>. It keeps settings out of the image, so one image serves every environment. Save this as <code>web-config.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · web-config.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-config
+  labels:
+    app.kubernetes.io/name: web
+data:
+  GREETING: hello          # a short value, read as an environment variable
+  index.html: |            # a whole file, mounted into the container
+    &lt;h1&gt;Scores coming soon&lt;/h1&gt;</code></pre>
+    </figure>
+
+    <p>Two keys, two shapes. <code>GREETING</code> is a short value. <code>index.html</code> is a whole file, written with YAML's <code>|</code> block syntax. A Pod can read either one <a href="https://kubernetes.io/docs/concepts/configuration/configmap/#configmaps-and-pods">as an environment variable or as a file in a volume</a>.</p>
+    <p>Now the Deployment that uses it. Save both pieces as one file, <code>web.yaml</code>. The top half is familiar, with one change: the labels.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · web.yaml, part 1</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/component: frontend
+    app.kubernetes.io/part-of: m1-lab
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/component: frontend
+        app.kubernetes.io/part-of: m1-lab</code></pre>
+    </figure>
+
+    <p>Those <code>app.kubernetes.io/</code> keys are the <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">recommended labels</a>. They do nothing special. They're a shared vocabulary that tools and teammates already understand. More on them below. The bottom half is where the ConfigMap comes in.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · web.yaml, part 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">    spec:
+      containers:
+        - name: web
+          image: nginx:1.29
+          env:
+            - name: GREETING
+              valueFrom:
+                configMapKeyRef:
+                  name: web-config
+                  key: GREETING
+          volumeMounts:
+            - name: site
+              mountPath: /usr/share/nginx/html
+      volumes:
+        - name: site
+          configMap:
+            name: web-config
+            items:
+              - key: index.html
+                path: index.html</code></pre>
+    </figure>
+
+    <ul>
+      <li><code>env</code> with <code>configMapKeyRef</code> copies one key into one environment variable.</li>
+      <li><code>volumes</code> declares a volume backed by the ConfigMap, and picks which key becomes which file.</li>
+      <li><code>volumeMounts</code> puts that volume at a path inside the container. Here it replaces the folder nginx serves from.</li>
+    </ul>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f web-config.yaml -f web.yaml
+kubectl -n m1-lab exec deploy/web -- printenv GREETING
+kubectl -n m1-lab exec deploy/web -- cat /usr/share/nginx/html/index.html</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f web-config.yaml -f web.yaml
+configmap/web-config created
+deployment.apps/web created</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab exec deploy/web -- printenv GREETING
+hello
+$ kubectl -n m1-lab exec deploy/web -- cat /usr/share/nginx/html/index.html
+&lt;h1&gt;Scores coming soon&lt;/h1&gt;</code></pre>
+      <p class="code-block__note">Real output from a kind cluster running Kubernetes 1.37.</p>
+    </figure>
+
+    <p>One ConfigMap, read both ways. Which to use is an engineering choice. Environment variables suit a handful of flags and URLs. Files suit anything the app already reads as a file, like an nginx or logging config.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>The <code>env</code> block is the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/taskdef-envfiles.html"><code>environment</code> list</a> in a container definition. The difference is where the values live. In ECS they sit inside the task definition, so a change means a new revision. Here they're a separate object that several workloads can share.</p>
+    </aside>
+
+    <h2 id="change">Change it and see what moves</h2>
+    <p>Edit both values in <code>web-config.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · web-config.yaml</span>
+      </header>
+      <pre><code>data:
+<span class="diff-del">-  GREETING: hello          # a short value, read as an environment variable</span><span class="diff-add">+  GREETING: hi there        # a short value, read as an environment variable</span>  index.html: |            # a whole file, mounted into the container
+<span class="diff-del">-    &lt;h1&gt;Scores coming soon&lt;/h1&gt;</span><span class="diff-add">+    &lt;h1&gt;Scores are live&lt;/h1&gt;</span></code></pre>
+    </figure>
+
+    <p>Apply it and ask the running Pod straight away.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f web-config.yaml
+kubectl -n m1-lab exec deploy/web -- printenv GREETING
+kubectl -n m1-lab exec deploy/web -- cat /usr/share/nginx/html/index.html</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f web-config.yaml
+configmap/web-config configured
+$ kubectl -n m1-lab exec deploy/web -- printenv GREETING
+hello
+$ kubectl -n m1-lab exec deploy/web -- cat /usr/share/nginx/html/index.html
+&lt;h1&gt;Scores coming soon&lt;/h1&gt;</code></pre>
+    </figure>
+
+    <p>Nothing changed. The ConfigMap is updated in the cluster, and the Pods haven't noticed. Wait a minute or two and run the last two commands again.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab exec deploy/web -- cat /usr/share/nginx/html/index.html
+&lt;h1&gt;Scores are live&lt;/h1&gt;
+$ kubectl -n m1-lab exec deploy/web -- printenv GREETING
+hello</code></pre>
+      <p class="code-block__note">The same two commands, 71 seconds after the apply in this run. An earlier run took 90 seconds.</p>
+    </figure>
+
+    <p>The file caught up. The environment variable didn't, and it never will. That's documented behaviour:</p>
+    <ul>
+      <li>A mounted ConfigMap is <a href="https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically">updated eventually</a>, when the kubelet next syncs. The app still has to re-read the file.</li>
+      <li>A ConfigMap read as environment variables is <a href="https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically">not updated, and needs a Pod restart</a>. A process gets its environment once, when it starts.</li>
+    </ul>
+
+    <p>So after a config change, you replace the Pods. One way is <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/"><code>kubectl rollout restart</code></a>, which triggers an ordinary rolling update.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab rollout restart deployment/web
+kubectl -n m1-lab rollout status deployment/web
+kubectl -n m1-lab exec deploy/web -- printenv GREETING</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab rollout restart deployment/web
+deployment.apps/web restarted
+$ kubectl -n m1-lab rollout status deployment/web
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+deployment "web" successfully rolled out
+$ kubectl -n m1-lab exec deploy/web -- printenv GREETING
+hi there</code></pre>
+    </figure>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ The trap</span>
+      <p>"I changed the ConfigMap and nothing happened" is a surprise nearly everyone meets once. Remembering to restart by hand doesn't scale. In Module 3 you'll put a checksum of the config into the Pod template, so a config change becomes a template change and rolls out on its own.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="secret">Secrets</h2>
+    <p>A Secret is used the same way as a ConfigMap, with <code>secretKeyRef</code> in place of <code>configMapKeyRef</code>. Add a second variable to <code>web.yaml</code> and apply it before the Secret exists, to see what that looks like.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · web.yaml</span>
+      </header>
+      <pre><code>                  name: web-config
+                  key: GREETING
+<span class="diff-add">+            - name: API_TOKEN</span><span class="diff-add">+              valueFrom:</span><span class="diff-add">+                secretKeyRef:</span><span class="diff-add">+                  name: web-secret</span><span class="diff-add">+                  key: API_TOKEN</span></code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab apply -f web.yaml
+kubectl -n m1-lab get pods</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab apply -f web.yaml
+deployment.apps/web configured
+$ kubectl -n m1-lab get pods
+NAME                   READY   STATUS                       RESTARTS   AGE
+web-5f98cdbd67-65tmd   1/1     Running                      0          54s
+web-5f98cdbd67-psbrg   1/1     Running                      0          54s
+web-64dfdd785-7vxrs    0/1     CreateContainerConfigError   0          8s</code></pre>
+    </figure>
+
+    <p>A new status: <code>CreateContainerConfigError</code>. The two old Pods are still running. The rollout stalled on its first new Pod and took nothing down. Ask the stuck Pod why.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab describe pod &lt;the-stuck-pod-name&gt;</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Containers:
+  web:
+... (output trimmed)
+    State:          Waiting
+      Reason:       CreateContainerConfigError
+    Ready:          False
+    Restart Count:  0
+    Environment:
+      GREETING:   &lt;set to the key 'GREETING' of config map 'web-config'&gt;  Optional: false
+      API_TOKEN:  &lt;set to the key 'API_TOKEN' in secret 'web-secret'&gt;     Optional: false
+... (output trimmed)
+Events:
+  Type     Reason     Age              From               Message
+  ----     ------     ----             ----               -------
+  Normal   Scheduled  8s               default-scheduler  Successfully assigned m1-lab/web-64dfdd785-7vxrs to scores-control-plane
+  Normal   Pulled     7s (x2 over 8s)  kubelet            spec.containers{web}: Container image "nginx:1.29" already present on machine and can be accessed by the pod
+  Warning  Failed     7s (x2 over 8s)  kubelet            spec.containers{web}: Error: secret "web-secret" not found</code></pre>
+    </figure>
+
+    <p>The last event says it: <code>secret "web-secret" not found</code>. Create it. This time use a command, so the value never lands in a file you might commit.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab create secret generic web-secret --from-literal=API_TOKEN=not-a-real-token
+kubectl -n m1-lab rollout status deployment/web
+kubectl -n m1-lab exec deploy/web -- printenv API_TOKEN</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab create secret generic web-secret --from-literal=API_TOKEN=not-a-real-token
+secret/web-secret created
+$ kubectl -n m1-lab rollout status deployment/web
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "web" rollout to finish: 1 old replicas are pending termination...
+deployment "web" successfully rolled out</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab exec deploy/web -- printenv API_TOKEN
+not-a-real-token</code></pre>
+    </figure>
+
+    <p>The stuck Pod recovered by itself, because the kubelet kept retrying. Nobody had to re-apply anything.</p>
+
+    <h3>Base64 is not encryption</h3>
+    <p>Read the Secret back.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab get secret web-secret -o yaml</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>apiVersion: v1
+data:
+  API_TOKEN: bm90LWEtcmVhbC10b2tlbg==
+kind: Secret
+metadata:
+  creationTimestamp: "2026-12-24T21:13:56Z"
+  name: web-secret
+  namespace: m1-lab
+  resourceVersion: "14349"
+  uid: e76ebf3a-0e03-4d24-9267-21c31c9893bb
+type: Opaque</code></pre>
+    </figure>
+
+    <p>The value looks scrambled, but one command decodes it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab get secret web-secret -o jsonpath='{.data.API_TOKEN}' | base64 -d</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>not-a-real-token</code></pre>
+    </figure>
+
+    <p>Base64 is an encoding, so that binary data survives YAML. Anyone who can read the Secret can decode it. The docs are blunt about the default: Secrets are <a href="https://kubernetes.io/docs/concepts/configuration/secret/">stored unencrypted in etcd</a>, and anyone with API access to them can retrieve them.</p>
+
+    <p class="pull-quote">A Secret is a ConfigMap with a warning label. The protection comes from what you build around it.</p>
+
+    <h3>What does protect a Secret</h3>
+    <ul>
+      <li><strong>RBAC.</strong> Because a Secret is a separate kind, you can let a team read ConfigMaps and <a href="https://kubernetes.io/docs/concepts/security/secrets-good-practices/#least-privilege-secrets">not Secrets</a>. Module 5 sets this up.</li>
+      <li><strong>Encryption at rest.</strong> The cluster can <a href="https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/">encrypt Secret data before it's written to etcd</a>. On EKS, <a href="https://docs.aws.amazon.com/eks/latest/userguide/envelope-encryption.html">envelope encryption with KMS is on by default</a>.</li>
+      <li><strong>Who can create Pods.</strong> Reading a Secret isn't the only way in. Anyone who <a href="https://kubernetes.io/docs/concepts/configuration/secret/">can create a Pod in a namespace can read every Secret in it</a>, by mounting it. Keep credentials in a namespace only the right people can deploy to.</li>
+      <li><strong>Not putting it in Git.</strong> A Secret manifest is a password in a text file.</li>
+    </ul>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>The <code>secretKeyRef</code> block is the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html"><code>secrets</code> list</a> in a container definition. The big difference is the store. ECS reads from Secrets Manager or Parameter Store. A Kubernetes Secret lives in the cluster's own database.</p>
+      <p>In Module 4 the database password stays in Secrets Manager and never becomes a Kubernetes Secret at all.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="namespaces">Namespaces</h2>
+    <p>You've typed <code>-n m1-lab</code> on every command. Leave it off once.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl get pods
+kubectl get namespaces</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl get pods
+No resources found in default namespace.</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl get namespaces
+NAME                 STATUS   AGE
+default              Active   83m
+kube-node-lease      Active   83m
+kube-public          Active   83m
+kube-system          Active   83m
+local-path-storage   Active   83m
+m1-lab               Active   3m1s
+... (output trimmed)</code></pre>
+      <p class="code-block__note">Your list will also show whatever Module 0 created.</p>
+    </figure>
+
+    <p>Your Pods aren't gone. You asked a different namespace. A namespace is <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">a scope for names</a>: two teams can each have a Deployment called <code>web</code>, as long as they're in different namespaces.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>A namespace gives you</th><th>A namespace doesn't give you</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Gives you">Separate names. <code>web</code> here and <code>web</code> there don't collide.</td><td data-label="Doesn't give you">Network isolation. By default <a href="https://kubernetes.io/docs/concepts/services-networking/network-policies/#the-two-sorts-of-pod-isolation">every Pod can reach every other Pod</a>.</td></tr>
+          <tr><td data-label="Gives you">A boundary for permissions. An RBAC <a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/#role-and-clusterrole">Role applies inside one namespace</a>.</td><td data-label="Doesn't give you">Separate nodes. Pods from every namespace share the same machines.</td></tr>
+          <tr><td data-label="Gives you">A place to hang limits. A <a href="https://kubernetes.io/docs/concepts/policy/resource-quotas/">ResourceQuota caps a namespace's total</a>.</td><td data-label="Doesn't give you">A home for everything. <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/#not-all-objects-are-in-a-namespace">Some objects are cluster-wide</a>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Check the two claims in the right-hand column. First, which kinds live outside any namespace:</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl api-resources --namespaced=false</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                                SHORTNAMES   APIVERSION                        NAMESPACED   KIND
+componentstatuses                   cs           v1                                false        ComponentStatus
+namespaces                          ns           v1                                false        Namespace
+nodes                               no           v1                                false        Node
+persistentvolumes                   pv           v1                                false        PersistentVolume
+... (output trimmed)</code></pre>
+    </figure>
+
+    <p>Nodes, PersistentVolumes, and namespaces themselves belong to the whole cluster. Second, the network. From a Pod in <code>m1-lab</code>, call a Service that lives in the <code>default</code> namespace.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab exec deploy/web -- getent hosts kubernetes.default.svc.cluster.local
+kubectl -n m1-lab exec deploy/web -- curl -sk https://kubernetes.default.svc.cluster.local/version</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab exec deploy/web -- getent hosts kubernetes.default.svc.cluster.local
+10.96.0.1       kubernetes.default.svc.cluster.local
+$ kubectl -n m1-lab exec deploy/web -- curl -sk https://kubernetes.default.svc.cluster.local/version
+{
+  "major": "1",
+  "minor": "37",
+... (output trimmed)</code></pre>
+    </figure>
+
+    <p>It resolved and it answered. That Service is the cluster's own API, and nothing blocked the call from another namespace. To restrict traffic between namespaces you add NetworkPolicy, which is a separate object and a later topic.</p>
+
+    <p><strong>In ECS terms:</strong> a Kubernetes namespace has no ECS equivalent. A <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect namespace</a> shares the word only. It's a Cloud Map namespace that scopes service names.</p>
+
+    <h2 id="labels">Labels and selectors</h2>
+    <p>Labels are <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/">key-value pairs you attach to objects</a>, and selectors are queries over them. Lesson 2 used one label, <code>app: web</code>. This lesson's manifest uses three of the recommended keys.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab get pods --show-labels</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab get pods --show-labels
+NAME                  READY   STATUS    RESTARTS   AGE   LABELS
+web-64dfdd785-7vxrs   1/1     Running   0          58s   app.kubernetes.io/component=frontend,app.kubernetes.io/name=web,app.kubernetes.io/part-of=m1-lab,pod-template-hash=64dfdd785
+web-64dfdd785-w9m9l   1/1     Running   0          46s   app.kubernetes.io/component=frontend,app.kubernetes.io/name=web,app.kubernetes.io/part-of=m1-lab,pod-template-hash=64dfdd785</code></pre>
+    </figure>
+
+    <p>Three are yours. The fourth, <code>pod-template-hash</code>, was added by the Deployment. Now query. A selector can test for equality, or for membership in a set.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab get pods -l app.kubernetes.io/name=web
+kubectl -n m1-lab get pods -l 'app.kubernetes.io/component in (frontend, api)' -L app.kubernetes.io/component</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab get pods -l app.kubernetes.io/name=web
+NAME                  READY   STATUS    RESTARTS   AGE
+web-64dfdd785-7vxrs   1/1     Running   0          58s
+web-64dfdd785-w9m9l   1/1     Running   0          46s
+$ kubectl -n m1-lab get pods -l 'app.kubernetes.io/component in (frontend, api)' -L app.kubernetes.io/component
+NAME                  READY   STATUS    RESTARTS   AGE   COMPONENT
+web-64dfdd785-7vxrs   1/1     Running   0          58s   frontend
+web-64dfdd785-w9m9l   1/1     Running   0          46s   frontend</code></pre>
+    </figure>
+
+    <p><code>-l</code> filters. <code>-L</code> adds a label as a column. The same query language is what a Deployment's <code>selector</code> and a Service's <code>selector</code> use, so anything you can list with <code>-l</code>, an object can be wired to.</p>
+
+    <h3 id="playground">Selector playground</h3>
+    <p>Pick a selector and see which Pods it catches. Before each one, guess the count.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="sel-title">
+      <p class="tool-frame__title">
+        <span id="sel-title">Selector playground</span>
+        <span class="tag">Simulation of kubectl get pods -l</span>
+      </p>
+
+      <p id="sel-label"><strong>Selector</strong></p>
+      <div class="btn-row" role="group" aria-labelledby="sel-label" id="sel-presets"></div>
+      <p>Running: <code id="sel-cmd"></code></p>
+
+      <div class="readout">
+        <span><strong id="sel-count">0</strong>of 6 Pods selected</span>
+      </div>
+      <ul class="event-log" id="sel-list" aria-label="Pods and whether they match"></ul>
+      <p class="tool-frame__status" id="sel-msg" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>A comma means "and". There's no "or" between requirements, which is why <code>in (a, b)</code> exists. Every requirement must hold for a Pod to match.</p>
+
+    <h3>Labels are the wiring, so you can rewire</h3>
+    <p>A ReplicaSet owns the Pods its selector matches. Take one Pod and change the label the selector looks at. Use a Pod name from your own list.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab label pod &lt;one-pod-name&gt; app.kubernetes.io/name=quarantine --overwrite
+kubectl -n m1-lab get pods -L app.kubernetes.io/name</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab label pod web-64dfdd785-7vxrs app.kubernetes.io/name=quarantine --overwrite
+pod/web-64dfdd785-7vxrs labeled
+$ kubectl -n m1-lab get pods -L app.kubernetes.io/name
+NAME                  READY   STATUS    RESTARTS   AGE   NAME
+web-64dfdd785-7vxrs   1/1     Running   0          64s   quarantine
+web-64dfdd785-kmp97   1/1     Running   0          6s    web
+web-64dfdd785-w9m9l   1/1     Running   0          52s   web</code></pre>
+    </figure>
+
+    <p>Three Pods. The one you relabelled is still running, untouched. The ReplicaSet no longer counts it, saw one Pod where it wants two, and made a replacement. This is a real technique: <a href="https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/#isolating-pods-from-a-replicaset">take a misbehaving Pod out of service</a> to debug it, without losing capacity.</p>
+    <p>The quarantined Pod now has no owner, so nothing will clean it up for you. Delete it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete pod &lt;the-quarantined-pod-name&gt;</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>pod "web-64dfdd785-7vxrs" deleted from m1-lab namespace</code></pre>
+    </figure>
+
+    <h3>The recommended labels</h3>
+    <p>You can name labels anything. The <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">shared set</a> is worth using because dashboards, Helm, and other people's charts already expect it.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Key</th><th>Means</th><th>In the score tracker</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Key"><code>app.kubernetes.io/name</code></td><td data-label="Means">The application's name</td><td data-label="In the score tracker"><code>api</code>, <code>worker</code>, <code>postgres</code></td></tr>
+          <tr><td data-label="Key"><code>app.kubernetes.io/instance</code></td><td data-label="Means">Which install of it</td><td data-label="In the score tracker">The Helm release name</td></tr>
+          <tr><td data-label="Key"><code>app.kubernetes.io/component</code></td><td data-label="Means">Its role in the architecture</td><td data-label="In the score tracker"><code>api</code>, <code>database</code></td></tr>
+          <tr><td data-label="Key"><code>app.kubernetes.io/part-of</code></td><td data-label="Means">The larger application</td><td data-label="In the score tracker"><code>score-tracker</code></td></tr>
+          <tr><td data-label="Key"><code>app.kubernetes.io/managed-by</code></td><td data-label="Means">The tool that manages it</td><td data-label="In the score tracker"><code>Helm</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="annotations">Annotations</h2>
+    <p>Annotations are also key-value metadata. The difference is one rule: <a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/">labels are for selecting, annotations aren't</a>. Annotations hold notes for tools and people, and they can be long.</p>
+    <p>You've been making them all along. <code>kubectl apply</code> and the Deployment controller both leave annotations on your Deployment. Add one of your own that a tool reads.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab annotate deployment web kubernetes.io/change-cause='read API_TOKEN from web-secret'
+kubectl -n m1-lab rollout history deployment/web</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab annotate deployment web kubernetes.io/change-cause='read API_TOKEN from web-secret'
+deployment.apps/web annotated
+$ kubectl -n m1-lab rollout history deployment/web
+deployment.apps/web 
+REVISION  CHANGE-CAUSE
+1         &lt;none&gt;
+2         &lt;none&gt;
+3         read API_TOKEN from web-secret</code></pre>
+    </figure>
+
+    <p><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#checking-rollout-history-of-a-deployment"><code>kubectl rollout history</code> reads that annotation</a> to fill its <code>CHANGE-CAUSE</code> column. Three revisions: the first apply, the restart, and the Secret change.</p>
+    <p>A quick test for which to use: will anything ever need to find objects by this value? If yes, it's a label. If it's a description, a link, a checksum, or a tool's own bookkeeping, it's an annotation.</p>
+
+    <p><strong>In ECS terms:</strong> wiring objects together by label has no ECS equivalent.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ Clean up</span>
+      <p>Delete this lesson's objects and keep the namespace. The Secret wasn't made from a file, so it gets its own command.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n m1-lab delete -f web.yaml -f web-config.yaml
+kubectl -n m1-lab delete secret web-secret</code></pre>
+    </figure>
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n m1-lab delete -f web.yaml -f web-config.yaml
+deployment.apps "web" deleted from m1-lab namespace
+configmap "web-config" deleted from m1-lab namespace
+$ kubectl -n m1-lab delete secret web-secret
+secret "web-secret" deleted from m1-lab namespace</code></pre>
+    </figure>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. Are Kubernetes Secrets encrypted?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>Yes. The base64 value in the manifest is the encrypted form.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Not by being Secrets. Base64 is an encoding. Protection comes from RBAC and from turning on encryption at rest.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Yes, but only inside the Pod.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Say what the object is, then say what actually protects it." data-wrong="Not quite. Think about the base64 -d command you ran."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. You change a value in a ConfigMap that a Deployment reads as an environment variable. What do the running Pods see?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The new value, at once.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The new value, after the kubelet's next sync.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The old value, until the Pods are replaced.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Only mounted files update in place. Environment variables are fixed at start." data-wrong="Not quite. Which of the two caught up when you waited, the file or the variable?"></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. Two teams share a cluster, each in its own namespace. With nothing else configured, what's true?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Their object names can't collide, but their Pods can reach each other over the network.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Their Pods can't reach each other over the network.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Each team's Pods run on their own nodes.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. A namespace scopes names, permissions, and quotas. Network isolation takes NetworkPolicy." data-wrong="Not quite. Look at the right-hand column of the namespace table."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"How do you get configuration and credentials into a Pod, and how safe is a Kubernetes Secret?" Answer in under a minute, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>A ConfigMap feeds a container as environment variables or as mounted files. Mounted files update in place. Environment variables need new Pods.</li>
+      <li>A Secret works the same way and is only base64-encoded. RBAC, encryption at rest, and the namespace boundary do the protecting.</li>
+      <li>A missing ConfigMap or Secret shows up as <code>CreateContainerConfigError</code>, and <code>describe</code> names what's missing.</li>
+      <li>A namespace scopes names, permissions, and quotas. It doesn't isolate the network or the nodes.</li>
+      <li>Labels are how objects find each other. Change a label and you change the wiring.</li>
+      <li>Annotations are metadata nothing selects on.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m1-l3" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (13)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. Env and volume use, and which one updates.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/secret/">Secrets</a>. The Kubernetes Authors, kubernetes.io. Stored unencrypted by default, and who can read them.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/security/secrets-good-practices/">Good practices for Kubernetes Secrets</a>. The Kubernetes Authors, kubernetes.io. Least-privilege access and encryption at rest.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/">Encrypting Confidential Data at Rest</a>. The Kubernetes Authors, kubernetes.io. Encrypting Secret data in etcd.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/">Namespaces</a>. The Kubernetes Authors, kubernetes.io. Scope for names, and cluster-wide objects.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/network-policies/">Network Policies</a>. The Kubernetes Authors, kubernetes.io. Pods are not isolated by default.</li>
+        <li><a href="https://kubernetes.io/docs/reference/access-authn-authz/rbac/">Using RBAC Authorization</a>. The Kubernetes Authors, kubernetes.io. A Role is scoped to a namespace.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/">Labels and Selectors</a>. The Kubernetes Authors, kubernetes.io. Equality-based and set-based selectors.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/">Recommended Labels</a>. The Kubernetes Authors, kubernetes.io. The app.kubernetes.io keys.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/">Annotations</a>. The Kubernetes Authors, kubernetes.io. Non-identifying metadata.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/taskdef-envfiles.html">Pass an individual environment variable to an Amazon ECS container</a>. Amazon Web Services, ECS Developer Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html">Pass sensitive data to an Amazon ECS container</a>. Amazon Web Services, ECS Developer Guide. Secrets Manager and Parameter Store.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/envelope-encryption.html">Default envelope encryption for all Kubernetes API data</a>. Amazon Web Services, EKS User Guide.</li>
+      </ul>
+      <p>Also linked: <a href="https://kubernetes.io/docs/concepts/policy/resource-quotas/">Resource Quotas</a>, <a href="https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/">ReplicaSet</a>, <a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Deployments</a>, <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/">kubectl rollout restart</a> (kubernetes.io), and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-connect.html">Service Connect</a> (docs.aws.amazon.com). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-02-pods-deployments-services.html">← Pods, Deployments, and Services</a>
+      <a class="btn" href="lesson-04-probes-and-resources.html">Probes, requests, and limits →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+
+  var PODS = [
+    { name: "api-7d9f-x2kqp", labels: { app: "api", tier: "backend", env: "prod" } },
+    { name: "api-7d9f-m7dbz", labels: { app: "api", tier: "backend", env: "prod", canary: "true" } },
+    { name: "api-5c8b-q4hfn", labels: { app: "api", tier: "backend", env: "staging" } },
+    { name: "web-6b7c-t8vwp", labels: { app: "web", tier: "web", env: "prod" } },
+    { name: "worker-9f2d-k5jls", labels: { app: "worker", tier: "backend", env: "prod" } },
+    { name: "postgres-0", labels: { app: "postgres", tier: "data", env: "prod" } }
+  ];
+  var PRESETS = ["app=api", "app=api,env=prod", "tier!=web", "env in (prod, staging)", "tier in (data, web)", "app notin (api, web)", "canary", "tier=backend,!canary", "app=wbe"];
+  var current = PRESETS[0];
+
+  function splitTop(s) {
+    var parts = [], depth = 0, cur = "";
+    for (var i = 0; i < s.length; i++) {
+      var c = s[i];
+      if (c === "(") depth++;
+      if (c === ")") depth--;
+      if (c === "," && depth === 0) { parts.push(cur); cur = ""; } else cur += c;
+    }
+    parts.push(cur);
+    return parts.map(function (p) { return p.trim(); }).filter(Boolean);
+  }
+
+  function parse(req) {
+    var m;
+    if ((m = /^([\w.\/-]+)\s+(in|notin)\s*\(([^)]*)\)$/.exec(req))) {
+      var vals = m[3].split(",").map(function (v) { return v.trim(); }).filter(Boolean);
+      var neg = m[2] === "notin";
+      return function (l) { var has = vals.indexOf(l[m[1]]) !== -1; return neg ? !has : has; };
+    }
+    if ((m = /^([\w.\/-]+)\s*(==|!=|=)\s*([\w.-]*)$/.exec(req))) {
+      return function (l) { return m[2] === "!=" ? l[m[1]] !== m[3] : l[m[1]] === m[3]; };
+    }
+    if ((m = /^!\s*([\w.\/-]+)$/.exec(req))) return function (l) { return !(m[1] in l); };
+    if ((m = /^([\w.\/-]+)$/.exec(req))) return function (l) { return m[1] in l; };
+    return null;
+  }
+
+  function labelText(labels) {
+    return Object.keys(labels).map(function (k) { return k + "=" + labels[k]; }).join(",");
+  }
+
+  function render() {
+    var text = current;
+    el("sel-cmd").textContent = "kubectl get pods -l '" + text + "'";
+    var tests = splitTop(text).map(parse);
+    var bad = tests.indexOf(null) !== -1;
+    var list = el("sel-list");
+    list.textContent = "";
+    var count = 0;
+    PODS.forEach(function (p) {
+      var hit = !bad && tests.every(function (t) { return t(p.labels); });
+      if (hit) count++;
+      var li = document.createElement("li");
+      li.textContent = (hit ? "✓ selected  " : "· skipped   ") + p.name + "  " + labelText(p.labels);
+      list.appendChild(li);
+    });
+    el("sel-count").textContent = count;
+    var msg;
+    if (bad) msg = "That isn't a valid selector.";
+    else if (!count) msg = "Valid, and it matches nothing. A Service with this selector would have no endpoints.";
+    else msg = "Every requirement holds for " + count + " of 6 Pods.";
+    el("sel-msg").textContent = msg;
+    Array.prototype.forEach.call(el("sel-presets").children, function (b) {
+      b.setAttribute("aria-pressed", b.textContent === text ? "true" : "false");
+    });
+  }
+
+  PRESETS.forEach(function (p) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn";
+    b.textContent = p;
+    b.addEventListener("click", function () { current = p; render(); });
+    el("sel-presets").appendChild(b);
+  });
+  render();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

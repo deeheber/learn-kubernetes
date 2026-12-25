@@ -1,0 +1,10 @@
+{
+  "SiteKit": {
+    "Seasons": [
+      { "season_id": "22", "season_name": "Fixture Playoffs", "career": "1", "playoff": "1", "start_date": "2031-04-20", "end_date": "2031-05-30" },
+      { "season_id": "21", "season_name": "Fixture Regular Season", "career": "1", "playoff": "0", "start_date": "2030-12-01", "end_date": "2031-04-18" },
+      { "season_id": "20", "season_name": "Fixture Pre-Season", "career": "0", "playoff": "0", "start_date": "2030-10-01", "end_date": "2030-11-28" },
+      { "season_id": "19", "season_name": "Older Playoffs", "career": "1", "playoff": "1", "start_date": "2030-04-20", "end_date": "2030-05-30" }
+    ]
+  }
+}

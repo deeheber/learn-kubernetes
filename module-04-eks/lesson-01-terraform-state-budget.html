@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terraform refresher, your state bucket, and a budget alert · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 4 · EKS with Terraform</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 1</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 4 · Lesson 1</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--paid">$ Costs money in AWS</span>
+    </div>
+    <h1>Terraform refresher, your state bucket, and a budget alert</h1>
+    <p>Before there's a cluster, there's a place to keep Terraform's memory, a place to keep images, and an alarm on the bill. This lesson builds those three and maps Terraform onto the CDK you already know.</p>
+  </header>
+
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">$ This lesson costs money</span>
+      <p><strong>Creates:</strong> one S3 bucket for Terraform state, two empty ECR repositories, and an AWS Budgets alert. These bill by what they store (<a href="https://aws.amazon.com/s3/pricing/">S3 pricing</a>, <a href="https://aws.amazon.com/ecr/pricing/">ECR pricing</a>), which is very little here. The hourly charges start in Lesson 2, when the cluster exists.</p>
+      <p><strong>Costs:</strong> about $0.30 an hour, or $7 a day, for one full environment at us-west-2 list prices on 2026-12-24. That figure includes the one <code>c6a.large</code> node seen in the test run. It rises with more nodes.</p>
+      <p><strong>To stop paying:</strong> <code>make down ENV=staging</code>. The last step of this lesson walks you through it.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Module 3 left you with a Helm chart in <code>project/chart/score-tracker</code> that installs the score tracker on kind. Nothing in AWS exists yet. This module moves the same chart to EKS, and this lesson lays the account-level groundwork.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Translate provider, resource, module, state, plan, and apply into CDK terms, and say where the comparison breaks.</li>
+      <li>Explain why Terraform state lives in S3, and how it's locked without DynamoDB.</li>
+      <li>Create the state bucket, the image repositories, and a budget alert with one command.</li>
+      <li>Describe the folder layout that lets staging and prod share one module.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#credits">Check your credits or budget first</a></li>
+        <li><a href="#map">Terraform in CDK terms</a></li>
+        <li><a href="#state">Why state goes in a bucket</a></li>
+        <li><a href="#layout">The folder layout</a></li>
+        <li><a href="#bootstrap">Write the bootstrap folder</a></li>
+        <li><a href="#run">Run it</a></li>
+        <li><a href="#envs">How an environment finds the bucket</a></li>
+        <li><a href="#keep">Tear down now or keep it</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="credits">Check your credits or budget first</h2>
+    <p>Everything after this lesson bills by the hour. Decide what you're willing to spend before you create anything.</p>
+    <ol>
+      <li>Open the Billing and Cost Management console and look at the Credits page. If your account has credits, check their expiry dates and which services they cover. AWS documents <a href="https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/useconsolidatedbilling-credits.html">how credits are applied to a bill</a>.</li>
+      <li>Look at this month's spend so far, so you know your starting point.</li>
+      <li>Pick a monthly number that would make you stop and look. You'll put it in a variable in a few minutes.</li>
+    </ol>
+    <p>The alert you build here uses <a href="https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html">AWS Budgets</a>, which can notify you on actual spend and on forecasted spend. An alert tells you. It doesn't stop anything. The habit that keeps the bill small is <code>make down</code> at the end of a session.</p>
+
+    <h2 id="map">Terraform in CDK terms</h2>
+    <p>You know CDK well and Terraform a little. Most of the ideas carry over. The big difference is what sits underneath.</p>
+    <p>CDK synthesizes a CloudFormation template, and <a href="https://docs.aws.amazon.com/cdk/v2/guide/stacks.html">CloudFormation deploys the stack</a> and remembers what's in it. Terraform has no CloudFormation underneath. It uses <a href="https://developer.hashicorp.com/terraform/language/providers">provider plugins to talk to the AWS APIs</a>, and it keeps its own record of what it created in a <a href="https://developer.hashicorp.com/terraform/language/state">state file</a>.</p>
+    <p>Pick a Terraform term to see its CDK neighbour.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="map-title" data-pick>
+      <p class="tool-frame__title">
+        <span id="map-title">Terraform to CDK map</span>
+        <span class="tag">Select a term</span>
+      </p>
+      <div class="btn-row" role="group" aria-label="Terraform terms">
+        <button class="btn" type="button" data-key="provider">provider</button>
+        <button class="btn" type="button" data-key="resource">resource</button>
+        <button class="btn" type="button" data-key="module">module</button>
+        <button class="btn" type="button" data-key="state">state</button>
+        <button class="btn" type="button" data-key="plan">plan</button>
+        <button class="btn" type="button" data-key="apply">apply</button>
+        <button class="btn" type="button" data-key="tfvars">terraform.tfvars</button>
+      </div>
+      <div aria-live="polite">
+        <div class="card" data-panel="provider">
+          <p><strong>Terraform:</strong> a <code>provider "aws"</code> block. It sets the Region and finds credentials, and every AWS resource in the folder goes through it.</p>
+          <p><strong>CDK:</strong> the <a href="https://docs.aws.amazon.com/cdk/v2/guide/environments.html">environment</a>, the account and Region a stack deploys to.</p>
+          <p><strong>Where it differs:</strong> a provider is also a versioned plugin. You pin it (<code>~&gt; 6.0</code> here), and <code>terraform init</code> downloads it.</p>
+        </div>
+        <div class="card" data-panel="resource">
+          <p><strong>Terraform:</strong> a <a href="https://developer.hashicorp.com/terraform/language/resources"><code>resource</code> block</a>. One block describes one infrastructure object, such as a bucket.</p>
+          <p><strong>CDK:</strong> an <a href="https://docs.aws.amazon.com/cdk/v2/guide/constructs.html">L1 construct</a>. <code>CfnBucket</code> maps to exactly one CloudFormation resource, with no defaults added.</p>
+          <p><strong>Where it differs:</strong> nothing is filled in for you. An <code>aws_s3_bucket</code> gets versioning, encryption settings, and a public access block only if you write those blocks too.</p>
+        </div>
+        <div class="card" data-panel="module">
+          <p><strong>Terraform:</strong> a <a href="https://developer.hashicorp.com/terraform/language/modules">module</a>, a folder of resources used together, with input variables and outputs.</p>
+          <p><strong>CDK:</strong> a higher-level construct that you or someone else wrote: several resources behind a few props.</p>
+          <p><strong>Where it differs:</strong> a module is plain configuration, with no classes and no general-purpose language. This course writes one module, <code>cluster</code>, and calls it once per environment.</p>
+        </div>
+        <div class="card" data-panel="state">
+          <p><strong>Terraform:</strong> <a href="https://developer.hashicorp.com/terraform/language/state">state</a>, the record that maps your configuration to real resources.</p>
+          <p><strong>CDK:</strong> the CloudFormation stack, which holds the list of resources it created.</p>
+          <p><strong>Where it differs:</strong> CloudFormation keeps that record inside AWS for you. Terraform's is a file, and where it's stored, who can read it, and how it's locked are your job. That's most of this lesson.</p>
+        </div>
+        <div class="card" data-panel="plan">
+          <p><strong>Terraform:</strong> <a href="https://developer.hashicorp.com/terraform/cli/commands/plan"><code>terraform plan</code></a> shows what would be created, changed, or destroyed, and changes nothing.</p>
+          <p><strong>CDK:</strong> <a href="https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-diff.html"><code>cdk diff</code></a>.</p>
+          <p><strong>Where it differs:</strong> a plan compares your files with the state and with what the provider reads back from AWS. So it can catch a change someone made by hand in the console.</p>
+        </div>
+        <div class="card" data-panel="apply">
+          <p><strong>Terraform:</strong> <a href="https://developer.hashicorp.com/terraform/cli/commands/apply"><code>terraform apply</code></a> makes a plan, asks you to approve it, then carries it out.</p>
+          <p><strong>CDK:</strong> <a href="https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-deploy.html"><code>cdk deploy</code></a>.</p>
+          <p><strong>Where it differs:</strong> the Makefile in this course passes <code>-auto-approve</code>, which skips the question. That's fine for a course environment you rebuild often. For anything shared, read the plan first.</p>
+        </div>
+        <div class="card" data-panel="tfvars">
+          <p><strong>Terraform:</strong> <code>terraform.tfvars</code>, a file of <a href="https://developer.hashicorp.com/terraform/language/values/variables">variable values</a> that Terraform loads automatically.</p>
+          <p><strong>CDK:</strong> <a href="https://docs.aws.amazon.com/cdk/v2/guide/context.html">context values</a> in <code>cdk.json</code> or passed with <code>--context</code>.</p>
+          <p><strong>Where it differs:</strong> in this repo <code>terraform.tfvars</code> is gitignored, because it holds your email address. A <code>terraform.tfvars.example</code> is committed in its place.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>There's no "In ECS terms" box in this lesson. Terraform is the tool that builds the platform, and ECS has no part that matches it.</p>
+
+    <h2 id="state">Why state goes in a bucket</h2>
+    <p>By default Terraform writes state to a file named <code>terraform.tfstate</code> in the folder you ran it from. That works for one person on one laptop. It stops working the day a teammate or a pipeline needs to run the same configuration.</p>
+    <p>A <a href="https://developer.hashicorp.com/terraform/language/state/remote">remote backend</a> stores the state somewhere shared. This course uses the <a href="https://developer.hashicorp.com/terraform/language/backend/s3">S3 backend</a>. Three things matter about it.</p>
+    <ul>
+      <li><strong>Locking.</strong> Two applies at once can corrupt state, so Terraform <a href="https://developer.hashicorp.com/terraform/language/state/locking">locks it for any operation that could write</a>. On S3 you turn that on with <code>use_lockfile = true</code>, which puts a small lock file next to the state.</li>
+      <li><strong>Versioning.</strong> The S3 backend docs recommend bucket versioning, so you can get an older state back after a mistake.</li>
+      <li><strong>Secrecy.</strong> State <a href="https://developer.hashicorp.com/terraform/language/manage-sensitive-data">can contain sensitive values</a>. The bucket is encrypted and closed to the public, and nobody commits a state file.</li>
+    </ul>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">What you'll see in older repos</span>
+      <p>Many existing setups lock state with a DynamoDB table (<code>dynamodb_table = "..."</code>). The S3 backend docs now say <a href="https://developer.hashicorp.com/terraform/language/backend/s3">DynamoDB-based locking is deprecated</a> and will be removed in a future minor version. New work uses <code>use_lockfile</code>. If an interviewer asks about the table, you know both.</p>
+    </aside>
+
+    <h2 id="layout">The folder layout</h2>
+    <p>Here's where everything in this module goes. You'll fill it in over seven lessons.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">project/ layout</span>
+      </header>
+      <pre><code>project/
+  Makefile                      one command up, one command down
+  infra/
+    bootstrap/                  once per AWS account: state bucket, ECR, budget
+    modules/cluster/            everything one environment needs
+    envs/staging/               calls the module with staging's values
+    envs/prod/                  calls the same module (Module 6)
+  scripts/                      one helper script (Lesson 6)
+  cluster-setup/                cluster-wide Kubernetes objects (Lesson 6)
+  chart/score-tracker/          your chart from Module 3
+  services/                     the app code, provided</code></pre>
+    </figure>
+
+    <p>Two choices shape this layout.</p>
+    <p><strong>One module, one folder per environment.</strong> Staging and prod are the same code with different inputs. Each environment folder has its own state, so a mistake in staging can't touch prod's state.</p>
+    <p><strong>Bootstrap is separate.</strong> The state bucket and the image repositories belong to the account, and they outlive any one environment. You'll tear staging down many times. You'll rarely touch bootstrap.</p>
+
+    <h2 id="bootstrap">Write the bootstrap folder</h2>
+    <p>There's a chicken-and-egg problem. Remote state needs a bucket, and the bucket has to be created by something. The usual answer is a small folder that keeps its own state locally and creates the bucket.</p>
+    <p>You've met this idea. <a href="https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping.html"><code>cdk bootstrap</code></a> deploys a stack with an S3 bucket, an ECR repository, and IAM roles before any app can deploy. This folder is the Terraform version of that step, written by you.</p>
+
+    <h3>Provider and names</h3>
+    <p>Create <code>project/infra/bootstrap/main.tf</code> and start with this.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/main.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># One-time, account-level pieces: where Terraform state lives, where images
+# live, and a budget alert. This folder keeps its own state on your laptop,
+# because the bucket for remote state doesn't exist until this runs.
+
+terraform {
+  required_version = "&gt;= 1.11"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.region
+
+  default_tags {
+    tags = {
+      Project   = "learn-kubernetes"
+      ManagedBy = "terraform"
+    }
+  }
+}</code></pre>
+    </figure>
+
+    <p>Then the two lines that name the bucket.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/main.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">data "aws_caller_identity" "current" {}
+
+locals {
+  # Bucket names are global, so the account ID keeps this one unique. It is
+  # looked up at apply time and never written into a committed file.
+  state_bucket = "learn-kubernetes-tfstate-${data.aws_caller_identity.current.account_id}-${var.region}"
+}</code></pre>
+    </figure>
+
+    <ul>
+      <li><code>required_providers</code> pins the AWS provider to major version 6. <code>terraform init</code> records the exact version in a <a href="https://developer.hashicorp.com/terraform/language/files/dependency-lock">dependency lock file</a>, <code>.terraform.lock.hcl</code>, which you commit.</li>
+      <li><code>default_tags</code> puts the same tags on every resource this provider creates. When you go looking for leftovers in Lesson 7, <code>Project = learn-kubernetes</code> is how you'll find them.</li>
+      <li>The <code>data</code> block looks up your account ID when Terraform runs. Bucket names share <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html">one global namespace</a>, so the ID makes yours unique without ever being typed into a file.</li>
+    </ul>
+
+    <h3>The state bucket</h3>
+    <p>Add the bucket and its three guards. In CDK one <code>Bucket</code> construct would cover this. In Terraform each setting is its own resource.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/main.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">resource "aws_s3_bucket" "state" {
+  bucket = local.state_bucket
+
+  # Off by default so a stray destroy can't delete your state history.
+  force_destroy = var.allow_state_bucket_destroy
+}
+
+resource "aws_s3_bucket_versioning" "state" {
+  bucket = aws_s3_bucket.state.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/main.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
+  bucket = aws_s3_bucket.state.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "state" {
+  bucket                  = aws_s3_bucket.state.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}</code></pre>
+    </figure>
+
+    <ul>
+      <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html"><strong>Versioning</strong></a> keeps every past copy of the state object.</li>
+      <li><strong>Encryption</strong> with <code>AES256</code> is S3-managed keys. S3 already <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-encryption-faq.html">applies that to every new bucket</a>. Writing it down makes the intent visible to the next reader.</li>
+      <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"><strong>Block Public Access</strong></a>, all four settings on, so no later policy or ACL can open the bucket.</li>
+      <li><code>force_destroy</code> is tied to a variable that defaults to <code>false</code>. With it off, a destroy fails on a bucket that still has objects in it (see <code>force_destroy</code> in the <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket">provider docs</a>). More on that at the end.</li>
+    </ul>
+
+    <h3>The image repositories</h3>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/main.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># One set of repositories for every environment. Staging and prod pull the
+# same image, which is what makes promotion by digest possible.
+resource "aws_ecr_repository" "service" {
+  for_each = toset(["score-api", "score-worker"])
+
+  name                 = each.key
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}</code></pre>
+    </figure>
+
+    <p><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/for_each"><code>for_each</code></a> makes one repository per name in the set. Two decisions here shape the rest of the course.</p>
+    <p><strong>The repositories are shared by every environment.</strong> Staging and prod pull from the same place. When an image has been tested in staging, prod runs that exact image, identified by its digest. If each environment had its own repository, "promote" would mean "rebuild", and a rebuild is a different artifact.</p>
+    <p><strong>Tags are immutable.</strong> With <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html"><code>IMMUTABLE</code></a>, pushing a tag that already exists is rejected. <code>0.1.0</code> means one image forever. You'll trigger that error on purpose in Lesson 3.</p>
+    <p><code>scan_on_push</code> turns on ECR's <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html">image scanning</a> for each push. <code>force_delete</code> lets Terraform remove a repository that still holds images, which you want when you leave the course.</p>
+
+    <h3>Variables</h3>
+    <p>Create <code>project/infra/bootstrap/variables.tf</code>.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/variables.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">variable "region" {
+  description = "AWS Region for everything in this course."
+  type        = string
+  default     = "us-west-2"
+}
+
+variable "alert_email" {
+  description = "Where the budget alert goes. Leave null to skip the budget."
+  type        = string
+  default     = null
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly spend that triggers the budget alert."
+  type        = number
+  default     = 100
+}
+
+variable "allow_state_bucket_destroy" {
+  description = "Set true only when you want terraform destroy to delete the state bucket and every version in it."
+  type        = bool
+  default     = false
+}</code></pre>
+    </figure>
+
+    <p>The Region is a variable with a default, so nothing else in the folder names a Region. The budget threshold is a variable too. Put your own values in <code>terraform.tfvars</code>, which is gitignored, and commit the example file.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/terraform.tfvars.example</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># Copy to terraform.tfvars (gitignored) and fill in.
+alert_email        = "you@example.com"
+monthly_budget_usd = 100</code></pre>
+    </figure>
+
+    <h3>The budget alert</h3>
+    <p class="notice"><strong>How this was tested:</strong> in a later test run on 2026-12-24 the budget was created with an email address set, 7 resources in all, and read back from the Budgets API with both notifications in place. The alert email itself can't be made to fire in a test, because AWS only sends it when spending crosses a threshold. Check the Budgets console after your first apply.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/main.tf (end)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">resource "aws_budgets_budget" "monthly" {
+  count = var.alert_email == null ? 0 : 1
+
+  name         = "learn-kubernetes-monthly"
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 50
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.alert_email]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = [var.alert_email]
+  }
+}</code></pre>
+    </figure>
+
+    <ul>
+      <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/count"><code>count</code></a> with a condition is how Terraform says "only if". With no email set, the budget isn't created.</li>
+      <li>The first notification fires when <strong>actual</strong> spend passes half of your monthly number.</li>
+      <li>The second fires when the <strong>forecast</strong> for the month passes the whole number. That one can warn you days before the money is spent.</li>
+    </ul>
+
+    <h3>Outputs</h3>
+    <p>Create <code>project/infra/bootstrap/outputs.tf</code>. <a href="https://developer.hashicorp.com/terraform/language/values/outputs">Outputs</a> are how other tools read values out of this folder. The Makefile uses all three.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/outputs.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">output "state_bucket" {
+  description = "Put this in each environment's backend.hcl."
+  value       = aws_s3_bucket.state.bucket
+}
+
+output "ecr_registry" {
+  description = "Registry host for docker login."
+  value       = split("/", values(aws_ecr_repository.service)[0].repository_url)[0]
+}
+
+output "ecr_repositories" {
+  description = "Repository URLs to push images to."
+  value       = { for name, repo in aws_ecr_repository.service : name =&gt; repo.repository_url }
+}</code></pre>
+    </figure>
+
+    <p>If you get stuck, the tested files are in <code>solutions/module-04-eks/infra/bootstrap/</code>. Compare against them. Don't copy the folder.</p>
+
+    <hr class="divider">
+
+    <h2 id="run">Run it</h2>
+    <p>Start <code>project/Makefile</code> with the variables and the two bootstrap targets. You'll add a target or two in each lesson. Recipe lines must start with a tab, so use the copy button and check your editor didn't turn tabs into spaces.</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (first part)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile"># One command up, one command down, per environment.
+#   make bootstrap                 once per AWS account
+#   make up ENV=staging            cluster, database, topic (about 20 minutes)
+#   make images TAG=0.1.0          build and push both images
+#   make deploy ENV=staging        install or upgrade the chart
+#   make down ENV=staging          remove everything `up` and `deploy` made
+#
+# Everything from `make up` on costs money. See the cost callout in Module 4.
+
+ENV      ?= staging
+REGION   ?= us-west-2
+TAG      ?= 0.1.0
+INFRA    ?= infra
+ENV_DIR  ?= $(INFRA)/envs/$(ENV)
+CHART    ?= chart/score-tracker
+SERVICES ?= services
+SETUP    ?= cluster-setup
+OUT      := $(CURDIR)/.generated</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile"># A kubeconfig per environment, so nothing here can touch another cluster.
+export KUBECONFIG := $(OUT)/$(ENV).kubeconfig
+
+TF_BOOT := terraform -chdir=$(INFRA)/bootstrap
+TF_ENV  := terraform -chdir=$(ENV_DIR)
+
+.PHONY: bootstrap up kubeconfig images deploy down destroy-bootstrap
+
+bootstrap:
+	$(TF_BOOT) init -input=false
+	$(TF_BOOT) apply -input=false -auto-approve -var region=$(REGION)</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (last target)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile"># Removes the state bucket, the image repositories and the budget. Only for
+# leaving AWS completely; every environment must be down first.
+destroy-bootstrap:
+	-docker logout "$$($(TF_BOOT) output -raw ecr_registry)"
+	$(TF_BOOT) apply -input=false -auto-approve -var region=$(REGION) -var allow_state_bucket_destroy=true
+	$(TF_BOOT) destroy -input=false -auto-approve -var region=$(REGION) -var allow_state_bucket_destroy=true</code></pre>
+    </figure>
+
+    <p>The reference Makefile in <code>solutions/</code> sets <code>CHART</code> and <code>SERVICES</code> to sibling solution folders. In <code>project/</code> they are <code>chart/score-tracker</code> and <code>services</code>, as shown. Everything else is the same.</p>
+    <ul>
+      <li><a href="https://developer.hashicorp.com/terraform/cli/commands"><code>terraform -chdir=...</code></a> runs Terraform as if you'd changed into that folder. The Makefile stays in <code>project/</code> and never needs <code>cd</code>.</li>
+      <li><code>KUBECONFIG</code> is exported for every recipe. It matters from Lesson 3 on.</li>
+    </ul>
+
+    <p>Now check who you are in AWS, then run the bootstrap. The first command should print the account you expect.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">aws sts get-caller-identity --query Account --output text
+cp infra/bootstrap/terraform.tfvars.example infra/bootstrap/terraform.tfvars
+# edit terraform.tfvars: your email, your monthly number
+make bootstrap
+terraform -chdir=infra/bootstrap output</code></pre>
+    </figure>
+
+    <p>Output for this step wasn't captured in the test run, so none is shown. <code>terraform output</code> should print a bucket name that ends in your account ID and Region, a registry host, and two repository URLs. Those values contain your account ID, so keep them out of anything you commit.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ The one state file on your laptop</span>
+      <p><code>infra/bootstrap/terraform.tfstate</code> now exists, and <code>.gitignore</code> keeps it out of git. If you lose it, the bucket and repositories still exist, but Terraform no longer knows it made them. You'd have to <a href="https://developer.hashicorp.com/terraform/cli/import">import them</a> into a fresh state.</p>
+    </aside>
+
+    <h2 id="envs">How an environment finds the bucket</h2>
+    <p>Next lesson you'll write <code>infra/envs/staging/main.tf</code>. It opens like this.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/envs/staging/main.tf (preview)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">terraform {
+  required_version = "&gt;= 1.11"
+
+  # Bucket and region come from backend.hcl, which is gitignored:
+  #   terraform init -backend-config=backend.hcl
+  backend "s3" {
+    key          = "staging/terraform.tfstate"
+    use_lockfile = true
+  }
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+}</code></pre>
+    </figure>
+
+    <p>The backend block names a key and turns on locking. It doesn't name a bucket. That's a <a href="https://developer.hashicorp.com/terraform/language/backend">partial configuration</a>: the missing arguments come from a file you pass to <code>terraform init</code>.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/envs/staging/backend.hcl.example</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># Copy to backend.hcl (gitignored). The bucket name is the state_bucket output
+# of infra/bootstrap.
+bucket = "learn-kubernetes-tfstate-&lt;account-id&gt;-us-west-2"
+region = "us-west-2"</code></pre>
+    </figure>
+
+    <p>The real <code>backend.hcl</code> holds a bucket name with your account ID in it, so it's gitignored. The example is committed. Prod uses the same bucket with a different key, <code>prod/terraform.tfstate</code>.</p>
+
+    <h2 id="keep">Tear down now or keep it</h2>
+    <p><strong>Keep it.</strong> Nothing here bills by the hour, and every later lesson needs the bucket and the repositories. <code>make down</code> has nothing to remove yet.</p>
+
+    <aside class="callout callout--danger">
+      <span class="callout__label">✕ This deletes data</span>
+      <p><code>make destroy-bootstrap</code> is for leaving AWS completely. It deletes the state bucket with every version in it, both repositories with their images, and the budget. Every environment must be down first, because their state lives in that bucket.</p>
+    </aside>
+
+    <p>Look at that target again. It runs <code>apply</code> and then <code>destroy</code>, both with <code>allow_state_bucket_destroy=true</code>. The apply records <code>force_destroy = true</code> on the bucket. Only then will the destroy empty and delete it. With the default, a stray <code>terraform destroy</code> in this folder fails at the bucket and your state history survives.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="c">
+        <legend>1. How does this course lock Terraform state in S3?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>With a DynamoDB table named in the backend block.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>S3 versioning does the locking.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>With <code>use_lockfile = true</code>, which writes a lock file next to the state object.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. DynamoDB locking still exists in older setups, and the S3 backend docs mark it deprecated." data-wrong="Not quite. Versioning is for recovery. Look at the backend block in the last section."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. Why does the bootstrap folder keep its state on your laptop?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>It creates the bucket that remote state needs, so the bucket can't hold its state yet.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Local state is safer than S3 for account-level resources.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The S3 backend can't store more than one state file.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. It's the same chicken-and-egg that cdk bootstrap solves for CDK." data-wrong="Not quite. One bucket holds staging and prod state under different keys. Think about what has to exist first."></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>3. Why do staging and prod share one set of ECR repositories?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>ECR allows only one repository per image name in an account.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>So prod can run the exact image that staging tested, by digest, with no rebuild.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>It makes <code>terraform destroy</code> faster.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Promotion means moving a digest forward. A rebuild would be a different artifact." data-wrong="Not quite. Think about what 'promote' should mean for an image that passed its tests."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Where does your Terraform state live, and what stops two people applying at once?" Answer in under a minute, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Terraform talks to AWS through a provider and remembers what it made in state. There's no CloudFormation stack underneath.</li>
+      <li>State lives in a versioned, encrypted, private S3 bucket. <code>use_lockfile</code> locks it. DynamoDB locking is the deprecated way.</li>
+      <li>A bootstrap folder with local state creates the bucket, like <code>cdk bootstrap</code> does for CDK.</li>
+      <li>ECR repositories are shared by all environments and have immutable tags, so one digest can move from staging to prod.</li>
+      <li>Each environment is a small folder that calls one module and gets its bucket name from a gitignored <code>backend.hcl</code>.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m4-l1" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (16)</summary>
+      <ul>
+        <li><a href="https://developer.hashicorp.com/terraform/language/backend/s3">Backend Type: s3</a>. HashiCorp, Terraform documentation. <code>use_lockfile</code>, the versioning recommendation, and the deprecation of DynamoDB locking.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/state">State</a>. HashiCorp, Terraform documentation. What state is for.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/state/remote">State: Remote Storage</a>. HashiCorp, Terraform documentation. Why teams store state remotely.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/state/locking">State: Locking</a>. HashiCorp, Terraform documentation. When Terraform locks state.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/manage-sensitive-data">Manage sensitive data in your configuration</a>. HashiCorp, Terraform documentation. Sensitive values in state.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/backend">Backend block configuration overview</a>. HashiCorp, Terraform documentation. Partial configuration and <code>-backend-config</code>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/providers">Providers</a>. HashiCorp, Terraform documentation. Plugins that talk to APIs.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/modules">Modules overview</a>. HashiCorp, Terraform documentation. Containers for resources used together.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/cli/commands/plan">terraform plan</a> and <a href="https://developer.hashicorp.com/terraform/cli/commands/apply">terraform apply</a>. HashiCorp, Terraform CLI documentation.</li>
+        <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping.html">AWS CDK bootstrapping</a>. Amazon Web Services, AWS CDK Developer Guide. What the bootstrap stack contains.</li>
+        <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/constructs.html">AWS CDK Constructs</a>. Amazon Web Services, AWS CDK Developer Guide. L1 constructs and <code>CfnBucket</code>.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html">Retaining multiple versions of objects with S3 Versioning</a>. Amazon Web Services, Amazon S3 User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html">Blocking public access to your Amazon S3 storage</a>. Amazon Web Services, Amazon S3 User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html">Preventing image tags from being overwritten in Amazon ECR</a>. Amazon Web Services, Amazon ECR User Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html">Managing your costs with AWS Budgets</a>. Amazon Web Services, AWS Cost Management User Guide. Actual and forecasted alerts.</li>
+        <li><a href="https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/useconsolidatedbilling-credits.html">How AWS applies credits</a>. Amazon Web Services, AWS Billing User Guide. How credits are applied.</li>
+      </ul>
+      <p>Also linked:</p>
+      <ul>
+        <li><a href="https://developer.hashicorp.com/terraform/language/resources">Create and manage resources overview</a>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/values/variables">Use input variables to add module arguments</a>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/values/outputs">Use outputs to expose module data</a>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/for_each">for_each</a>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/meta-arguments/count">count</a>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/language/files/dependency-lock">Dependency lock file</a>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/cli/commands">Terraform CLI overview</a>.</li>
+        <li><a href="https://developer.hashicorp.com/terraform/cli/import">Import existing infrastructure resources</a> (developer.hashicorp.com). <a href="https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket">aws_s3_bucket</a> (Terraform Registry). <a href="https://docs.aws.amazon.com/cdk/v2/guide/environments.html">Environments for the AWS CDK</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/stacks.html">Introduction to AWS CDK stacks</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/context.html">Context values and the AWS CDK</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-diff.html">cdk diff</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-deploy.html">cdk deploy</a> (AWS CDK Developer Guide). <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-encryption-faq.html">Default encryption FAQ</a>.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html">General purpose bucket naming rules</a> (Amazon S3 User Guide). <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html">Scan images for software vulnerabilities in Amazon ECR</a> (Amazon ECR User Guide). <a href="https://aws.amazon.com/s3/pricing/">Amazon S3 pricing</a>.</li>
+        <li><a href="https://aws.amazon.com/ecr/pricing/">Amazon ECR pricing</a> (aws.amazon.com).</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-03-helm/lesson-05-kustomize-break-and-fix.html">← Kustomize in ten minutes, and break and fix</a>
+      <a class="btn" href="../module-04-eks/lesson-02-staging-cluster.html">The staging cluster with EKS Auto Mode →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-makefile.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  /* One button per choice; the matching panel is shown and the rest hidden. */
+  document.querySelectorAll("[data-pick]").forEach(function (root) {
+    var btns = root.querySelectorAll("button[data-key]");
+    var panels = root.querySelectorAll("[data-panel]");
+    function show(key) {
+      btns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-key") === key ? "true" : "false"); });
+      panels.forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== key; });
+    }
+    btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-key")); }); });
+    show(btns[0].getAttribute("data-key"));
+  });
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

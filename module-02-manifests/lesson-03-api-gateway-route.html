@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The api behind a Gateway route · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 2 · The project on raw manifests</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 3</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 2 · Lesson 3</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>The api behind a Gateway route</h1>
+    <p>This is the longest manifest in the module, and the one you'll be asked about most. By the end, a request from your browser crosses five objects you wrote and comes back with a page.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Postgres is running in the <code>scores</code> namespace with a password in a Secret. This lesson adds three files to <code>project/k8s/</code>: the configuration, the api, and the Gateway route. You need <code>sudo cloud-provider-kind</code> running in its own terminal for the last part, as in Module 0, Lesson 3.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Split settings between ConfigMaps and a Secret, and feed both to a container.</li>
+      <li>Explain every line of a hardened <code>securityContext</code>.</li>
+      <li>Say why liveness and readiness check different things, using this app as the example.</li>
+      <li>Name the three Gateway API objects, who owns each, and how a request passes through them.</li>
+      <li>Map the whole path onto an ALB, a listener rule, and a target group.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#config">Three ConfigMaps</a></li>
+        <li><a href="#deployment">The api Deployment</a></li>
+        <li><a href="#probes">The probes</a></li>
+        <li><a href="#security">Resources and the securityContext</a></li>
+        <li><a href="#service">The Service</a></li>
+        <li><a href="#run">Apply it and check from inside</a></li>
+        <li><a href="#outage">Take the database away</a></li>
+        <li><a href="#gateway">Gateway API: three objects, three owners</a></li>
+        <li><a href="#route">Write the Gateway and the route</a></li>
+        <li><a href="#path">Follow one request</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="config">Three ConfigMaps</h2>
+    <p>The api and the worker share some settings and each have a few of their own. One ConfigMap per audience keeps that split visible. Create <code>project/k8s/20-config.yaml</code> from the three pieces below.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/20-config.yaml · part 1 of 3</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml"># Settings shared by the api and the worker: which league, and how to reach the database.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scores-common
+  namespace: scores
+data:
+  LEAGUE: pwhl
+  FOLLOWED_TEAMS: SEA
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGDATABASE: scores
+  PGUSER: scores
+---</code></pre>
+    </figure>
+
+    <p>Two details. <code>PGHOST: postgres</code> is the name of the headless Service from the last lesson, so the app finds the database by DNS. And <code>"5432"</code> is quoted because a ConfigMap's <a href="https://kubernetes.io/docs/concepts/configuration/configmap/"><code>data</code> values are strings</a>. Unquoted, YAML reads it as a number and the API server rejects the object.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/20-config.yaml · part 2 of 3</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml"># One ConfigMap per league. Adding a league means adding one of these and a
+# fetcher module in the worker.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: league-pwhl
+  namespace: scores
+data:
+  FEED_BASE_URL: https://lscluster.hockeytech.com/feed/index.php
+  FEED_CLIENT_CODE: pwhl
+  FEED_LEAGUE_ID: "1"
+  NOTIFY_MODE: log
+---</code></pre>
+    </figure>
+
+    <p>This is the league ConfigMap you previewed in Lesson 1. Only the worker reads it, in the next lesson. <code>NOTIFY_MODE: log</code> means alerts are written to the worker's log, which is all a laptop needs.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/20-config.yaml · part 3 of 3</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api
+  namespace: scores
+data:
+  PORT: "8080"
+  PAGE_TITLE: PWHL score tracker</code></pre>
+    </figure>
+
+    <p>The database password isn't in any of these. Anything you'd be unhappy to see in a pull request goes in a Secret. Everything else goes in a ConfigMap, where a reviewer can read it.</p>
+
+    <h2 id="deployment">The api Deployment</h2>
+    <p>Create <code>project/k8s/30-api.yaml</code>. It has five pieces. The first is the part you already know from Module 1, plus a Pod-level <code>securityContext</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/30-api.yaml · part 1 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: scores
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault</code></pre>
+    </figure>
+
+    <p>Two replicas, so that one can be replaced while the other serves. Hold the <code>securityContext</code> for a moment. It's explained with its other half, further down. Add the container.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/30-api.yaml · part 2 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">      containers:
+        - name: api
+          image: score-api:0.1.0
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: scores-common
+            - configMapRef:
+                name: api
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: password</code></pre>
+    </figure>
+
+    <ul>
+      <li><strong><code>image: score-api:0.1.0</code></strong> is the versioned tag from Lesson 1. There's no <code>imagePullPolicy</code>, so it defaults to <code>IfNotPresent</code> and uses the copy on the node.</li>
+      <li><strong><code>envFrom</code></strong> turns <a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/">every key of a ConfigMap into an environment variable</a>. Two ConfigMaps, eight variables, and no list to keep in sync.</li>
+      <li><strong><code>env</code> with <code>secretKeyRef</code></strong> adds the one secret value under the name the app expects. The app's Postgres client reads the standard <code>PG*</code> variables, so there's no connection string to assemble.</li>
+    </ul>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>This is a container definition. <code>envFrom</code> and <code>env</code> are the <code>environment</code> list, and <code>secretKeyRef</code> is an entry in <code>secrets</code> with a <code>valueFrom</code>, as in the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">task definition parameters</a>. One difference you'll feel in Lesson 5: changing a ConfigMap doesn't restart anything, where registering a new task definition revision and updating the service does.</p>
+    </aside>
+
+    <h2 id="probes">The probes</h2>
+    <p>Part 3 continues the same container. It tells the kubelet how to ask the api two different questions.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/30-api.yaml · part 3 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10</code></pre>
+    </figure>
+
+    <p>The two probes hit different paths because they do different things when they fail. A <a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">failed liveness probe restarts the container. A failed readiness probe only takes the Pod out of the Service</a>.</p>
+    <ul>
+      <li><strong><code>/healthz</code> for liveness</strong> answers 200 whenever the process is up. It never touches the database. If Postgres is down, restarting the api fixes nothing, so liveness mustn't depend on it.</li>
+      <li><strong><code>/readyz</code> for readiness</strong> runs <code>SELECT 1</code>. If the database doesn't answer, this Pod can't serve a real request, so it should stop receiving them.</li>
+    </ul>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">What the first version got wrong</span>
+      <p>An earlier <code>/readyz</code> also required the worker's tables to exist. On a fresh install nothing had created them yet, so the api could never become ready, and an install that waits for readiness could never finish. Readiness should test what this Pod needs in order to answer, not whether the rest of the system has done its work. An empty page is a correct answer.</p>
+    </aside>
+
+    <h2 id="security">Resources and the securityContext, line by line</h2>
+    <p>Part 4 finishes the container with its resources and a second <code>securityContext</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/30-api.yaml · part 4 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 192Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---</code></pre>
+    </figure>
+
+    <p>The <code>resources</code> block follows the Module 1 rule again: requests for CPU and memory so the scheduler can place the Pod, and a <a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">memory limit the container is killed for exceeding</a>. There's no CPU limit.</p>
+    <p>A <a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">security context</a> sets the privileges a Pod or container runs with. The api has one at each level, in part 1 and here, because some fields only exist on a container. That makes six settings across the two blocks. Each one removes something the api never needed.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Setting</th><th>Level</th><th>What it does</th><th>What you'd see without it</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Setting"><code>runAsNonRoot: true</code></td><td data-label="Level">Pod</td><td data-label="What it does">The kubelet refuses to start a container that would run as root.</td><td data-label="Without it">A root process, if someone later changes the image.</td></tr>
+          <tr><td data-label="Setting"><code>runAsUser: 1000</code></td><td data-label="Level">Pod</td><td data-label="What it does">Runs the process as UID 1000, the image's <code>node</code> user.</td><td data-label="Without it">With <code>runAsNonRoot</code> on, the Pod fails to start. See below.</td></tr>
+          <tr><td data-label="Setting"><code>seccompProfile: RuntimeDefault</code></td><td data-label="Level">Pod</td><td data-label="What it does">Applies the container runtime's default <a href="https://kubernetes.io/docs/reference/node/seccomp/">seccomp</a> filter, which limits the system calls the process can make.</td><td data-label="Without it">No system call filter.</td></tr>
+          <tr><td data-label="Setting"><code>allowPrivilegeEscalation: false</code></td><td data-label="Level">Container</td><td data-label="What it does">The process can't gain more privileges than its parent.</td><td data-label="Without it">A setuid binary could raise privileges.</td></tr>
+          <tr><td data-label="Setting"><code>readOnlyRootFilesystem: true</code></td><td data-label="Level">Container</td><td data-label="What it does">Mounts the container's own file system read-only.</td><td data-label="Without it">Anything that got in could write files into the image's directories.</td></tr>
+          <tr><td data-label="Setting"><code>capabilities: drop: ["ALL"]</code></td><td data-label="Level">Container</td><td data-label="What it does">Removes every Linux capability, the fine-grained pieces of root's power.</td><td data-label="Without it">The runtime's default set stays available.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="lesson__body">
+    <p>Four of the six are what the <a href="https://kubernetes.io/docs/concepts/security/pod-security-standards/">Restricted Pod Security Standard</a> requires: non-root, no privilege escalation, a seccomp profile, and all capabilities dropped. The read-only file system goes one step further. A stateless web server is the easiest place to turn all of it on, so the course does.</p>
+
+    <h3>Why <code>runAsUser</code> when the image already says <code>USER node</code></h3>
+    <p>It looks redundant. Leave it out and this is what the kubelet says, from a test Pod with only <code>runAsNonRoot: true</code>:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, from kubectl describe pod</span>
+      </header>
+      <pre><code>NAME            READY   STATUS                       RESTARTS   AGE
+nonroot-check   0/1     CreateContainerConfigError   0          6s
+
+  Warning  Failed  5s (x2 over 5s)  kubelet  spec.containers{api}: Error: container has runAsNonRoot and image has non-numeric user (node), cannot verify user is non-root</code></pre>
+      <p class="code-block__note">Real output from the course's cluster, trimmed to the status and the failing event.</p>
+    </figure>
+
+    <p>The image names its user, and a name proves nothing. The kubelet can only check a number. <code>runAsUser: 1000</code> gives it one. The alternative is <code>USER 1000</code> in the Dockerfile, which works as well. Setting it in the manifest keeps the guarantee next to the rule that needs it.</p>
+
+    <h2 id="service">The Service</h2>
+    <p>The last piece of the file gives the two Pods one stable name.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/30-api.yaml · part 5 of 5</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: scores
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - port: 80
+      targetPort: 8080</code></pre>
+    </figure>
+
+    <p>Unlike the Postgres Service, this one keeps its cluster IP, because here you do want connections spread across Pods. Callers use port 80. <code>targetPort: 8080</code> is where the container listens. The <code>selector</code> is the only thing that ties the Service to the Pods, which makes it the first place to look when a Service has nothing behind it. You'll break that selector in Lesson 5.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">If you get stuck</span>
+      <p>The tested versions are <code>20-config.yaml</code> and <code>30-api.yaml</code> in <code>solutions/module-02-manifests/k8s/</code>. Run <code>diff</code> against the solution when something won't apply. Write your own first.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="run">Apply it and check from inside</h2>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f 20-config.yaml -f 30-api.yaml
+kubectl -n scores rollout status deployment/api
+kubectl -n scores get deployment,replicaset,pods,service</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>configmap/scores-common created
+configmap/league-pwhl created
+configmap/api created
+deployment.apps/api created
+service/api created
+Waiting for deployment "api" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "api" rollout to finish: 1 of 2 updated replicas are available...
+deployment "api" successfully rolled out
+NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/api   2/2     2            2           1s
+
+NAME                             DESIRED   CURRENT   READY   AGE
+replicaset.apps/api-667958dfdc   2         2         2       1s
+
+NAME                       READY   STATUS    RESTARTS   AGE
+pod/api-667958dfdc-5gt4t   1/1     Running   0          1s
+pod/api-667958dfdc-k2l94   1/1     Running   0          1s
+pod/postgres-0             1/1     Running   0          52s
+
+NAME               TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)    AGE
+service/api        ClusterIP   10.96.107.96   &lt;none&gt;        80/TCP     1s
+service/postgres   ClusterIP   None           &lt;none&gt;        5432/TCP   67s</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>Now check that the hardening is real. Ask a container who it is, then ask it to write a file.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores exec deploy/api -- id
+kubectl -n scores exec deploy/api -- touch /app/scratch.txt</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>uid=1000(node) gid=1000(node) groups=1000(node)
+touch: /app/scratch.txt: Read-only file system
+command terminated with exit code 1</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>That error is the setting working. Talk to the api next. The Service has no address outside the cluster yet, so borrow a tunnel with <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/"><code>kubectl port-forward</code></a>. Run it in a second terminal and leave it running.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores port-forward svc/api 8080:80</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · terminal 1</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">curl -s http://127.0.0.1:8080/healthz; echo
+curl -s http://127.0.0.1:8080/readyz; echo
+curl -s http://127.0.0.1:8080/api/games; echo</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>{"ok":true}
+{"ready":true}
+{"finals":[],"upcoming":[]}</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>Alive, ready, and empty. The lists are empty because the worker hasn't run. Open <code>http://127.0.0.1:8080/</code> in a browser and the page says the same thing in words. Stop the port-forward with <span class="kbd">Ctrl</span> + <span class="kbd">C</span> when you've looked.</p>
+
+    <h2 id="outage">Take the database away</h2>
+    <p>You've read what the probes are meant to do. Now watch them, and be ready for a surprise. Scale Postgres to zero, wait twenty seconds, and look at the api.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores scale statefulset/postgres --replicas=0
+sleep 20
+kubectl -n scores get pods
+kubectl -n scores get endpointslices -l kubernetes.io/service-name=api \
+  -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]}{"  ready="}{.conditions.ready}{"\n"}{end}'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>statefulset.apps/postgres scaled
+NAME                   READY   STATUS    RESTARTS      AGE
+api-659b76775c-bwjfr   0/1     Running   1 (20s ago)   6m6s
+api-659b76775c-pr4vq   0/1     Running   1 (20s ago)   6m7s
+10.244.0.80  ready=false
+10.244.0.81  ready=false</code></pre>
+      <p class="code-block__note">Real output from a later run on the course's cluster, so the Pod names differ from the ones above.</p>
+    </figure>
+
+    <p>Most of that is the design. Both Pods are <code>Running</code> and <code>0/1</code> ready. Their addresses are still listed, marked <code>ready=false</code>, and a Service <a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">only sends traffic to endpoints that are ready</a>. The Pods' events show the probe getting the 503 that <code>/readyz</code> returns:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, one event from kubectl describe pod</span>
+      </header>
+      <pre><code>  Warning  Unhealthy  4s (x5 over 24s)   kubelet  spec.containers{api}: Readiness probe failed: HTTP probe failed with statuscode: 503</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <h3>The restart you didn't expect</h3>
+    <p>The surprise is <code>RESTARTS 1</code>. Liveness never failed, so the kubelet didn't kill anything. The container exited by itself. Ask for the log of the container that died, with <code>--previous</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores logs deploy/api --previous | head -6</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>api listening on 8080 for league pwhl
+node:events:505
+    throw er; // Unhandled 'error' event
+    ^
+
+error: terminating connection due to administrator command</code></pre>
+      <p class="code-block__note">Real output from the course's cluster. The stack trace that follows is left out.</p>
+    </figure>
+
+    <p>When Postgres shut down, it closed the api's idle connections. The api's connection pool reported that as an error, nothing in the app was listening for it, and Node exited. The kubelet restarted the container, and the new process came up, found no database, and settled into alive but not ready.</p>
+    <p>So the cluster did the right thing with an app that did a slightly wrong one. The <code>RESTARTS</code> column counts every exit, whatever the cause, and <code>kubectl logs --previous</code> is how you tell a crash from a liveness kill. Put the database back.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Optional: fix the app</span>
+      <p>The fix is small. In <code>project/services/api/src/store.ts</code>, keep the pool in a variable before returning it, and give it an error listener: <code>pool.on("error", (err) =&gt; console.error("idle database connection lost:", err.message))</code>. The starter code doesn't have it, which is why you got to see this happen. To try it, build the image under a new tag, load it into kind as you did in Lesson 1, and change the tag in <code>30-api.yaml</code>. In the course's test, the same experiment then showed <code>0/1</code> ready, <code>RESTARTS 0</code>, and both Pods ready again once Postgres was back.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores scale statefulset/postgres --replicas=1
+sleep 15
+kubectl -n scores get pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>statefulset.apps/postgres scaled
+NAME                   READY   STATUS    RESTARTS      AGE
+api-659b76775c-bwjfr   1/1     Running   1 (35s ago)   6m21s
+api-659b76775c-pr4vq   1/1     Running   1 (35s ago)   6m22s
+postgres-0             1/1     Running   0             15s</code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <p>Both api Pods are ready again with no further restart, and nobody had to touch them. The data is intact too, because scaling a StatefulSet to zero keeps its volume claim.</p>
+
+    <hr class="divider">
+
+    <h2 id="gateway">Gateway API: three objects, three owners</h2>
+    <p>The api works, and nothing outside the cluster can reach it. The piece that lets traffic in is the <a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">Gateway API</a>. It's the successor to Ingress, whose <a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">API is frozen</a>, with new features going to Gateway instead.</p>
+    <p>Its main idea is that letting traffic in is three jobs, done by three different people, so it should be three objects.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>GatewayClass</strong> Which kind of load balancer this cluster can make, and which controller makes it. Cluster-wide.<span class="chain__owns">owned by whoever provides the platform</span></li>
+        <li><strong>Gateway</strong> One load balancer: its listeners, ports, and protocols. Gets an address.<span class="chain__owns">owned by the cluster operator</span></li>
+        <li><strong>HTTPRoute</strong> Rules that send matching requests to a Service. Attaches to a Gateway.<span class="chain__owns">owned by the app team</span></li>
+      </ol>
+      <figcaption class="figure__caption">Read it left to right. The docs name these <a href="https://gateway-api.sigs.k8s.io/docs/concepts/roles-and-personas/">three roles</a> as infrastructure provider, cluster operator, and application developer. On this course you play all three. On a team, you'd most likely only write the route.</figcaption>
+    </figure>
+
+    <p>The split is about permissions as much as tidiness. A platform team can own the Gateway, with its ports and certificates, and let each app team attach routes without being able to change the load balancer under everyone else.</p>
+    <p>You already have a GatewayClass. <code>cloud-provider-kind</code> installed it, along with the Gateway API's resource types, when you started it in Module 0.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl get gatewayclass</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                  CONTROLLER                            ACCEPTED   AGE
+cloud-provider-kind   kind.sigs.k8s.io/gateway-controller   True       11s</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24 with cloud-provider-kind 0.12.0.</p>
+    </figure>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ If the list is empty</span>
+      <p><code>cloud-provider-kind</code> isn't running. Start it in its own terminal with <code>sudo cloud-provider-kind</code> and leave it there. It's the program that <a href="https://kind.sigs.k8s.io/docs/user/loadbalancer/">gives kind's load balancers an address</a> your Mac can reach. Without it, a Gateway is accepted by the API server and then waits forever.</p>
+    </aside>
+
+    <h2 id="route">Write the Gateway and the route</h2>
+    <p>Create <code>project/k8s/50-gateway.yaml</code>. The number skips 40, which is the worker's file in the next lesson.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/50-gateway.yaml · part 1 of 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: scores
+  namespace: scores
+spec:
+  # The only line that differs between kind and EKS.
+  gatewayClassName: cloud-provider-kind
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+---</code></pre>
+    </figure>
+
+    <p>A <a href="https://gateway-api.sigs.k8s.io/reference/api-types/gateway/">Gateway</a> asks for a load balancer of a given class. <code>gatewayClassName</code> picks the class, and with it the controller that will do the work. <code>listeners</code> says what the load balancer accepts: here, plain HTTP on port 80.</p>
+    <p>The comment is accurate. On EKS the class name changes and the controller behind it builds an ALB. Nothing else in this file does.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/k8s/50-gateway.yaml · part 2 of 2</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: api
+  namespace: scores
+spec:
+  parentRefs:
+    - name: scores
+  rules:
+    - backendRefs:
+        - name: api
+          port: 80</code></pre>
+    </figure>
+
+    <ul>
+      <li><strong><code>parentRefs</code></strong> attaches the route to the Gateway named <code>scores</code> in the same namespace.</li>
+      <li><strong><code>rules</code></strong> has one rule with no <code>matches</code>. With none given, an <a href="https://gateway-api.sigs.k8s.io/reference/api-types/httproute/">HTTPRoute matches every request</a>, as a prefix match on <code>/</code>.</li>
+      <li><strong><code>backendRefs</code></strong> sends those requests to the Service <code>api</code> on port 80. The route points at the Service, never at Pods.</li>
+    </ul>
+
+    <p>Apply it, wait for the controller to finish, and look.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f 50-gateway.yaml
+kubectl -n scores wait --for=condition=Programmed gateway/scores --timeout=120s
+kubectl -n scores get gateway,httproute</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>gateway.gateway.networking.k8s.io/scores created
+httproute.gateway.networking.k8s.io/api created
+gateway.gateway.networking.k8s.io/scores condition met
+NAME                                       CLASS                 ADDRESS      PROGRAMMED   AGE
+gateway.gateway.networking.k8s.io/scores   cloud-provider-kind   172.19.0.3   True         6s
+
+NAME                                      HOSTNAMES   AGE
+httproute.gateway.networking.k8s.io/api               6s</code></pre>
+      <p class="code-block__note">From the course's test run on 2026-12-24.</p>
+    </figure>
+
+    <p><code>PROGRAMMED True</code> means the controller built the load balancer and it's taking traffic. <code>ADDRESS</code> is where. It's an address on Docker's network that your Mac can reach, and yours may be a different number. Put it in a variable and make a request.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">GW=$(kubectl -n scores get gateway scores -o jsonpath='{.status.addresses[0].value}')
+curl -s -o /dev/null -w '%{http_code} %{size_download}B in %{time_total}s\n' "http://$GW/"</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>200 7811B in 0.025052s</code></pre>
+      <p class="code-block__note">From the course's test run, taken after the worker had stored games. Your page is still empty, so expect a 200 with a much smaller size, about 1.5 kB.</p>
+    </figure>
+
+    <p>Open <code>http://</code> plus that address in a browser. That's the score tracker's page, served through a load balancer, a route, a Service, and one of two hardened Pods, all from files you wrote.</p>
+    <p>A route reports its own health too. The two conditions to know are <code>Accepted</code>, meaning the Gateway took the route, and <code>ResolvedRefs</code>, meaning the Service it points at exists.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n scores get httproute api \
+  -o jsonpath='{range .status.parents[*]}{.parentRef.name}{": "}{range .conditions[*]}{.type}={.status} {end}{"\n"}{end}'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>scores: Accepted=True ResolvedRefs=True </code></pre>
+      <p class="code-block__note">Real output from the course's cluster.</p>
+    </figure>
+
+    <h2 id="path">Follow one request</h2>
+    <p>Here's the whole path as one list. Select each hop to see which object it is, who owns it, which field makes the link to the next hop, and how to inspect it.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="hop-title">
+      <p class="tool-frame__title">
+        <span id="hop-title">One request, six hops</span>
+        <span class="tag">Diagram of your manifests</span>
+      </p>
+      <div class="explorer">
+        <ol class="yaml" id="hop-list">
+          <li><button class="yaml__line" type="button" aria-pressed="true" data-hop="0">1  <span class="k">curl</span> <span class="s">http://172.19.0.3/</span></button></li>
+          <li><button class="yaml__line" type="button" aria-pressed="false" data-hop="1">2  <span class="k">Gateway</span> scores  listener http <span class="n">:80</span></button></li>
+          <li><button class="yaml__line" type="button" aria-pressed="false" data-hop="2">3  <span class="k">HTTPRoute</span> api  parentRefs: scores</button></li>
+          <li><button class="yaml__line" type="button" aria-pressed="false" data-hop="3">4  <span class="k">backendRefs</span>  Service api <span class="n">:80</span></button></li>
+          <li><button class="yaml__line" type="button" aria-pressed="false" data-hop="4">5  <span class="k">selector</span>  app.kubernetes.io/name=api</button></li>
+          <li><button class="yaml__line" type="button" aria-pressed="false" data-hop="5">6  <span class="k">Pod</span> api-…  containerPort <span class="n">:8080</span></button></li>
+        </ol>
+        <div class="card explain" id="hop-panel" role="status" aria-live="polite">
+          <h3 id="hop-name"></h3>
+          <dl>
+            <dt>What happens here</dt><dd id="hop-what"></dd>
+            <dt>Who owns it</dt><dd id="hop-owner"></dd>
+            <dt>Inspect it with</dt><dd><code id="hop-cmd"></code></dd>
+            <dt>If this link breaks</dt><dd id="hop-break"></dd>
+          </dl>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>You've built this path many times. The Gateway is the <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html">Application Load Balancer</a> and its <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-listeners.html">listener</a>. The HTTPRoute is the listener's rules. The Service, with its EndpointSlice of ready Pods, is the <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html">target group</a> and its healthy targets.</p>
+      <p>Two differences. In ECS the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html">service registers its tasks</a> with the target group and the load balancer's health check decides who gets traffic. Here the kubelet's readiness probe decides. And an ALB's rules belong to its listener, where the Gateway API makes the rules a separate object that an app team can own.</p>
+    </aside>
+
+    <p>On EKS, in Module 4, this stops being an analogy. The Gateway you just wrote becomes a real ALB.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. The api's liveness probe calls <code>/healthz</code>, which never touches the database. Why not point it at <code>/readyz</code> and check more?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>HTTP probes can only call paths that return JSON.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>A failed liveness probe restarts the container, and restarting the api doesn't fix a database that's down.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Two probes can't share a path.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Liveness asks whether a restart would help. Readiness asks whether to send traffic." data-wrong="Not quite. Look at what each kind of probe does when it fails."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. A Pod with <code>runAsNonRoot: true</code> and no <code>runAsUser</code> sits in <code>CreateContainerConfigError</code>. The image's Dockerfile says <code>USER node</code>. What's the problem?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The <code>node</code> user is root in Alpine images.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span><code>runAsNonRoot</code> only works together with a read-only file system.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The kubelet can't verify that a user given by name isn't root. It needs a numeric UID.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Give it a number, in the manifest or in the Dockerfile." data-wrong="Not quite. Reread the kubelet's error message under the securityContext table."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. Your team runs twelve apps behind one Gateway. Which object does each app team write, and what does it point at?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>An HTTPRoute, with <code>parentRefs</code> naming the Gateway and <code>backendRefs</code> naming their Service.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>A GatewayClass, pointing at their Deployment.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>A Gateway each, pointing at their Pods' IP addresses.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The route is the app team's object. It never names Pods." data-wrong="Not quite. Look at the three owners in the Gateway API figure."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"A request comes in from outside the cluster. Walk me through every object it touches before it reaches your container." Answer in under a minute, without notes, naming the field that links each hop to the next. Then compare with the six hops above. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>ConfigMaps hold what a reviewer may read. The Secret holds what they may not. <code>envFrom</code> and <code>secretKeyRef</code> bring both into the container.</li>
+      <li>The hardened <code>securityContext</code>: non-root with a numeric UID, default seccomp, no privilege escalation, read-only file system, no capabilities.</li>
+      <li>Liveness checks the process. Readiness checks what the process needs to answer. Only readiness looks at the database.</li>
+      <li>A Service finds Pods by selector, and only ready endpoints get traffic.</li>
+      <li>GatewayClass, Gateway, HTTPRoute: platform, operator, app team. The route attaches with <code>parentRefs</code> and forwards with <code>backendRefs</code>.</li>
+      <li>In AWS terms: ALB and listener, listener rules, target group.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m2-l3" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (14)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">ConfigMaps</a>. The Kubernetes Authors, kubernetes.io. String values in <code>data</code>.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/">Configure a Pod to Use a ConfigMap</a>. The Kubernetes Authors, kubernetes.io. <code>envFrom</code>.</li>
+        <li><a href="https://kubernetes.io/docs/tasks/configure-pod-container/security-context/">Configure a Security Context for a Pod or Container</a>. The Kubernetes Authors, kubernetes.io. The fields at Pod and container level.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/security/pod-security-standards/">Pod Security Standards</a>. The Kubernetes Authors, kubernetes.io. What the Restricted profile requires.</li>
+        <li><a href="https://kubernetes.io/docs/reference/node/seccomp/">Seccomp and Kubernetes</a>. The Kubernetes Authors, kubernetes.io. The <code>RuntimeDefault</code> profile.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/workloads/pods/probes/">Liveness, Readiness, and Startup Probes</a>. The Kubernetes Authors, kubernetes.io. What each probe does on failure.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource Management for Pods and Containers</a>. The Kubernetes Authors, kubernetes.io. Requests and the memory limit.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/">EndpointSlices</a>. The Kubernetes Authors, kubernetes.io. The ready condition on an endpoint.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/gateway/">Gateway API</a>. The Kubernetes Authors, kubernetes.io. The three resource kinds.</li>
+        <li><a href="https://gateway-api.sigs.k8s.io/docs/concepts/roles-and-personas/">Roles and Personas</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. Infrastructure provider, cluster operator, application developer.</li>
+        <li><a href="https://gateway-api.sigs.k8s.io/reference/api-types/httproute/">HTTPRoute</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. <code>parentRefs</code>, <code>backendRefs</code>, and the default match.</li>
+        <li><a href="https://kind.sigs.k8s.io/docs/user/loadbalancer/">LoadBalancer</a>. The kind Authors, kind.sigs.k8s.io. What cloud-provider-kind does.</li>
+        <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html">What is an Application Load Balancer?</a> Amazon Web Services, Elastic Load Balancing User Guide. Listeners, rules, and target groups.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html">Use load balancing to distribute Amazon ECS service traffic</a>. Amazon Web Services, ECS Developer Guide. How a service registers tasks.</li>
+      </ul>
+      <p>Also linked: <a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>, <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/">kubectl port-forward</a> (kubernetes.io), <a href="https://gateway-api.sigs.k8s.io/reference/api-types/gateway/">Gateway</a> (gateway-api.sigs.k8s.io), <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-listeners.html">ALB listeners</a>, <a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html">ALB target groups</a>, and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definition_parameters.html">ECS task definition parameters</a> (docs.aws.amazon.com). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-02-postgres-statefulset.html">← Postgres with a StatefulSet and a volume</a>
+      <a class="btn" href="lesson-04-cronjobs.html">CronJobs for scores and standings →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var HOPS = [
+    {
+      name: "You to the Gateway's address",
+      what: "curl connects to the address in the Gateway's status. On kind, cloud-provider-kind answers at that address on Docker's network.",
+      owner: "The cluster operator, through the Gateway. You never set the address. The controller reports it.",
+      cmd: "kubectl -n scores get gateway scores",
+      brk: "No ADDRESS, or PROGRAMMED isn't True. On kind that nearly always means cloud-provider-kind isn't running."
+    },
+    {
+      name: "Gateway scores, listener http",
+      what: "The listener accepts HTTP on port 80. gatewayClassName decided which controller built this load balancer.",
+      owner: "The cluster operator. On a team, this is the platform team's object.",
+      cmd: "kubectl -n scores describe gateway scores",
+      brk: "A gatewayClassName that doesn't exist. No controller claims the Gateway, so it never gets an address."
+    },
+    {
+      name: "HTTPRoute api, attached by parentRefs",
+      what: "The route attached itself to the Gateway by name. Its one rule has no matches, so it matches every path.",
+      owner: "The app team. This is the object you'd write for each app.",
+      cmd: "kubectl -n scores describe httproute api",
+      brk: "A parentRefs name with a typo. The route attaches to nothing, and the Gateway has no rule for the request."
+    },
+    {
+      name: "backendRefs to the Service api, port 80",
+      what: "The rule forwards to a Service by name and port. Routes never name Pods.",
+      owner: "The app team, in the same HTTPRoute.",
+      cmd: "kubectl -n scores get httproute api -o yaml",
+      brk: "A Service name that doesn't exist. The route's ResolvedRefs condition turns False."
+    },
+    {
+      name: "Service api, selector to EndpointSlice",
+      what: "The Service's selector finds Pods by label. Their addresses are kept in an EndpointSlice, each marked ready or not.",
+      owner: "The app team, in 30-api.yaml.",
+      cmd: "kubectl -n scores get endpointslices -l kubernetes.io/service-name=api",
+      brk: "A selector that matches no Pods. The EndpointSlice is empty and the Gateway answers 503. That's the first lab in Lesson 5."
+    },
+    {
+      name: "A ready Pod, port 8080",
+      what: "The request reaches one ready Pod on targetPort 8080, where the api listens because the ConfigMap sets PORT to 8080.",
+      owner: "The app team. The kubelet's readiness probe decides which Pods are ready.",
+      cmd: "kubectl -n scores get pods -l app.kubernetes.io/name=api -o wide",
+      brk: "A targetPort the process isn't listening on, or no Pod passing readiness. Requests have nowhere to land."
+    }
+  ];
+
+  var el = function (id) { return document.getElementById(id); };
+  var list = el("hop-list");
+
+  function show(i) {
+    var h = HOPS[i];
+    el("hop-name").textContent = h.name;
+    el("hop-what").textContent = h.what;
+    el("hop-owner").textContent = h.owner;
+    el("hop-cmd").textContent = h.cmd;
+    el("hop-break").textContent = h.brk;
+    list.querySelectorAll("button").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-hop") === String(i) ? "true" : "false");
+    });
+  }
+
+  list.addEventListener("click", function (e) {
+    var btn = e.target.closest("button");
+    if (btn) show(Number(btn.getAttribute("data-hop")));
+  });
+  show(0);
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

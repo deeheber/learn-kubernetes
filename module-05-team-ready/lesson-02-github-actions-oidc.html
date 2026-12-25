@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Actions to staging with OIDC · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 5 · Team-ready</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 2</span>
+</nav>
+
+<p class="notice"><strong>Read this first:</strong> The steps on this page were written from the official docs and checked for syntax, but not yet run end to end. The course repo isn't on GitHub yet, so this workflow has never executed and the Terraform here has never been applied. What was checked: the Terraform validates, the workflow's shell steps were run by hand with sample values, and the Kubernetes permissions were tested on kind.</p>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 5 · Lesson 2</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--paid">$ Costs money in AWS</span>
+    </div>
+    <h1>GitHub Actions to staging with OIDC</h1>
+    <p>Your laptop has been the deploy tool, with admin rights. A pipeline should do that job with no stored keys and only the access the job needs.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">$ This lesson costs money</span>
+      <p><strong>Uses:</strong> the staging environment from Module 4 (EKS cluster, NAT gateway, load balancer, small RDS instance). It adds an IAM identity provider, one IAM role, and one EKS access entry, which are free.</p>
+      <p><strong>Costs:</strong> about $0.30 an hour, or $7 a day, for one environment at us-west-2 list prices on 2026-12-24. That was measured with one <code>c6a.large</code> node. More nodes cost more.</p>
+      <p><strong>To stop paying:</strong> <code>make down ENV=staging</code>. The last step of this lesson walks you through it.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 1 gave people and programs their own slice of a cluster. So far, though, every deploy to staging has come from your laptop, with your admin access. This lesson gives that job to a pipeline, and gives the pipeline far less than you have.</p>
+      <p>You need two things. Staging has to be up and deployed once by hand: <code>make up ENV=staging</code> (about 15 minutes), then <code>make deploy ENV=staging</code>. And your project has to be in a GitHub repository of your own.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Explain why a pipeline should trade a token for credentials instead of storing an access key.</li>
+      <li>Write a trust policy that only one repository and one environment can satisfy.</li>
+      <li>Give an IAM role edit rights in one namespace, and fill the gap the stock policy leaves.</li>
+      <li>Read a deploy workflow top to bottom and say what each step needs permission for.</li>
+      <li>Say what each job in the existing <code>ci.yml</code> proves, and what it can't.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#why">The problem with a stored key</a></li>
+        <li><a href="#exchange">How the exchange works</a></li>
+        <li><a href="#sub">The claim that does the work</a></li>
+        <li><a href="#terraform">The AWS side, in Terraform</a></li>
+        <li><a href="#gap">The gap in the stock policy</a></li>
+        <li><a href="#github">The GitHub side</a></li>
+        <li><a href="#workflow">The workflow, step by step</a></li>
+        <li><a href="#ci">What ci.yml already checks</a></li>
+        <li><a href="#run">Run it, and what to do when it fails</a></li>
+        <li><a href="#teardown">Tear down or keep</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="why">The problem with a stored key</h2>
+    <p>The old way to let a pipeline into AWS: create an IAM user, make an access key, paste it into the repository's secrets. It works on the first try, which is the problem.</p>
+    <p>That key never expires. It works from any machine that has it. Rotating it is a chore someone has to remember. AWS's own guidance is to have workloads <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html">use temporary credentials from IAM roles</a> wherever they can.</p>
+    <p>GitHub Actions can do that with OpenID Connect, OIDC for short. GitHub describes the benefit as <a href="https://docs.github.com/en/actions/concepts/security/openid-connect">no cloud secrets</a>: nothing long-lived is stored in the repository. Each run asks for credentials, uses them, and they expire.</p>
+
+    <p class="pull-quote">The pipeline doesn't hold a key. It proves which repository and environment it is, and AWS decides what that's worth.</p>
+
+    <h2 id="exchange">How the exchange works</h2>
+    <p>The exchange has four parties and five steps. Read it once now, and the Terraform below will be easier to follow.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>1. The job asks</strong> GitHub issues the running job a signed token. The job needs <code>id-token: write</code> to request one.<span class="chain__owns">a JWT with claims</span></li>
+        <li><strong>2. The job presents it</strong> It calls AWS STS: "here's my token, I'd like this role."<span class="chain__owns">AssumeRoleWithWebIdentity</span></li>
+        <li><strong>3. AWS checks</strong> Is the signature GitHub's? Do the claims satisfy the role's trust policy?<span class="chain__owns">provider + trust policy</span></li>
+        <li><strong>4. AWS answers</strong> Temporary credentials for that role. The action's default lifetime is one hour.<span class="chain__owns">short-lived credentials</span></li>
+        <li><strong>5. The job works</strong> ECR and EKS see an ordinary IAM role. Nothing downstream knows about GitHub.<span class="chain__owns">push, then deploy</span></li>
+      </ol>
+      <figcaption class="figure__caption">Step 3 is the whole security model. Everything you write in Terraform below is there to make that check strict.</figcaption>
+    </figure>
+
+    <p>Two AWS objects make step 3 possible. An <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html">IAM OIDC identity provider</a> tells your account to trust tokens from <code>token.actions.githubusercontent.com</code>. A role's trust policy says which of those tokens may assume it.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>Steps 1 to 4 are the same ones you'd use to deploy an ECS service from GitHub Actions. The provider and the role don't care what the role is used for.</p>
+      <p>The difference comes after. For ECS, <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security_iam_service-with-iam.html">IAM permissions on the role</a> are the end of the story. For EKS, the role also has to be let into the cluster, which is the access entry from Lesson 1.</p>
+    </aside>
+
+    <h2 id="sub">The claim that does the work</h2>
+    <p>The token carries claims: facts GitHub vouches for. The one that matters is <code>sub</code>, the subject. Its value depends on how the job runs, and GitHub documents <a href="https://docs.github.com/en/actions/reference/security/oidc">the exact formats</a>.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>The job</th><th>Its sub claim ends with</th></tr></thead>
+        <tbody>
+          <tr><td data-label="The job">Declares <code>environment: staging</code></td><td data-label="sub ends with"><code>:environment:staging</code></td></tr>
+          <tr><td data-label="The job">No environment, runs on a branch</td><td data-label="sub ends with"><code>:ref:refs/heads/main</code></td></tr>
+          <tr><td data-label="The job">No environment, triggered by a pull request</td><td data-label="sub ends with"><code>:pull_request</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The start of the claim names the repository. There are two forms, and which one you get depends on the repository's age. GitHub's reference says repositories created after July 15, 2026 use an <a href="https://docs.github.com/en/actions/reference/security/oidc">immutable format with numeric IDs</a>: <code>repo:OWNER@OWNER-ID/REPO@REPO-ID</code>. Older repositories use <code>repo:OWNER/REPO</code> unless they opt in.</p>
+    <p>The IDs exist so that a deleted and re-registered name can't inherit your trust policy. Your repository is new, so expect the form with IDs.</p>
+    <p>AWS requires a condition on this claim. IAM <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html">rejects a GitHub trust policy</a> that has no <code>sub</code> condition or only a wildcard. This course matches the full value exactly: this repository, this environment, nothing else.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="sub-title">
+      <p class="tool-frame__title">
+        <span id="sub-title">Which jobs can assume the role?</span>
+        <span class="tag">Simulation, claim formats from the GitHub docs</span>
+      </p>
+      <p>The trust policy below is the one you're about to write. Pick a job and see the <code>sub</code> its token would carry.</p>
+      <ul class="event-log" aria-label="The trust policy condition"><li>trust policy requires  sub == repo:octo-org@123456/scores@456789:environment:staging</li></ul>
+
+      <div class="btn-row" role="group" aria-label="Which job is asking">
+        <button class="btn" type="button" data-job="0" aria-pressed="true">Deploy job, environment staging</button>
+        <button class="btn" type="button" data-job="1" aria-pressed="false">Same repo, no environment, on main</button>
+        <button class="btn" type="button" data-job="2" aria-pressed="false">Same repo, pull request</button>
+        <button class="btn" type="button" data-job="3" aria-pressed="false">Same repo, environment prod</button>
+        <button class="btn" type="button" data-job="4" aria-pressed="false">A fork, environment staging</button>
+      </div>
+
+      <ul class="event-log" aria-label="The token's subject claim"><li id="sub-claim"></li></ul>
+      <p class="verdict" id="sub-verdict" role="status" aria-live="polite"></p>
+      <p class="tool-frame__status" id="sub-why"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>The fork case is the one people worry about. A fork is a different repository with a different ID, so its token can't match, whatever it names its environments.</p>
+
+    <h2 id="terraform">The AWS side, in Terraform</h2>
+    <p>Three additions to the Module 4 Terraform. Reference copies are under <code>solutions/module-05-team-ready/infra/</code> if you get stuck.</p>
+
+    <h3>1. The identity provider, once per account</h3>
+    <p>An account holds one provider per URL, so this belongs with the account-level pieces in <code>bootstrap</code>. First check that you don't already have one. Many accounts do.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">aws iam list-open-id-connect-providers</code></pre>
+    </figure>
+
+    <p>If the list already has an entry ending in <code>token.actions.githubusercontent.com</code>, skip this file and go to step 2. Otherwise create <code>project/infra/bootstrap/github-oidc-provider.tf</code>.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/bootstrap/github-oidc-provider.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">resource "aws_iam_openid_connect_provider" "github" {
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+}</code></pre>
+    </figure>
+
+    <p><code>client_id_list</code> is the audience the tokens must be issued for. <code>sts.amazonaws.com</code> is <a href="https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws">what GitHub's guide says to use</a> with the official AWS action. Older tutorials also set a certificate thumbprint. The action's documentation says <a href="https://github.com/aws-actions/configure-aws-credentials">that's no longer necessary</a>.</p>
+
+    <h3>2. The role, the permissions, and the way into the cluster</h3>
+    <p>Create <code>project/infra/modules/cluster/github-deploy.tf</code>. It goes in the cluster module because each environment gets its own role. Build it in five pieces.</p>
+    <p><strong>The input.</strong> One variable holds the repository part of the <code>sub</code> claim. When it's null, nothing in this file is created, so prod can use the module before it has a pipeline.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/github-deploy.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">variable "github_subject_prefix" {
+  description = "The repository part of the token's sub claim, such as repo:octo-org@123456/octo-repo@456789. Null creates no deploy role."
+  type        = string
+  default     = null
+}
+
+locals {
+  github_deploy = var.github_subject_prefix == null ? toset([]) : toset(["deploy"])
+
+  # The Kubernetes group that rbac/deployers-gateway.yaml binds its Role to.
+  deployers_group = "${var.release_name}-deployers"
+}
+
+data "aws_iam_openid_connect_provider" "github" {
+  for_each = local.github_deploy
+
+  url = "https://token.actions.githubusercontent.com"
+}
+
+data "aws_ecr_repository" "service" {
+  for_each = var.github_subject_prefix == null ? toset([]) : toset(["score-api", "score-worker"])
+
+  name = each.key
+}</code></pre>
+    </figure>
+
+    <p>The two <code>data</code> blocks look up things that already exist: the provider from step 1 and the ECR repositories from Module 4. Looking them up keeps your account ID out of the file.</p>
+    <p><strong>The trust policy.</strong> This is step 3 of the exchange, written down.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · github-deploy.tf, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># Who may assume the role: tokens GitHub issued to jobs in this repository
+# that run in the GitHub environment named after this environment.
+data "aws_iam_policy_document" "github_trust" {
+  for_each = local.github_deploy
+
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [data.aws_iam_openid_connect_provider.github[each.key].arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["${var.github_subject_prefix}:environment:${var.environment}"]
+    }
+  }
+}</code></pre>
+    </figure>
+
+    <p>Both conditions use <code>StringEquals</code>. The <code>sub</code> value is assembled from your repository prefix and the module's environment name, so staging's role accepts only <code>:environment:staging</code>.</p>
+    <p><strong>The AWS permissions.</strong> What the role may do outside the cluster.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · github-deploy.tf, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># What the role may do in AWS: push the two images, check whether a tag is
+# already there, and look up the cluster endpoint. Everything it does inside
+# the cluster is granted further down.
+data "aws_iam_policy_document" "github_deploy" {
+  for_each = local.github_deploy
+
+  statement {
+    sid       = "EcrLogin"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "PushImages"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:CompleteLayerUpload",
+      "ecr:DescribeImages",
+      "ecr:InitiateLayerUpload",
+      "ecr:PutImage",
+      "ecr:UploadLayerPart",
+    ]
+    resources = [for repo in data.aws_ecr_repository.service : repo.arn]
+  }
+
+  statement {
+    sid       = "FindCluster"
+    actions   = ["eks:DescribeCluster"]
+    resources = [module.eks.cluster_arn]
+  }
+}</code></pre>
+    </figure>
+
+    <p>The push actions are the list from the <a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-push-iam.html">ECR guide on pushing an image</a>, limited to your two repositories. <code>ecr:DescribeImages</code> is one extra, so the workflow can check whether a tag is already there. <code>eks:DescribeCluster</code> is what <code>aws eks update-kubeconfig</code> calls to find the endpoint.</p>
+    <p>The policy has no Secrets Manager, SNS, RDS, or IAM actions. The pipeline ships images and a chart. It can't read the database password, and it can't change infrastructure.</p>
+    <p><strong>The role itself.</strong></p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · github-deploy.tf, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">resource "aws_iam_role" "github_deploy" {
+  for_each = local.github_deploy
+
+  name               = "${local.name}-github-deploy"
+  assume_role_policy = data.aws_iam_policy_document.github_trust[each.key].json
+}
+
+resource "aws_iam_role_policy" "github_deploy" {
+  for_each = local.github_deploy
+
+  name   = "deploy"
+  role   = aws_iam_role.github_deploy[each.key].id
+  policy = data.aws_iam_policy_document.github_deploy[each.key].json
+}</code></pre>
+    </figure>
+
+    <p><strong>The way into the cluster.</strong> This is Lesson 1's access entry and access policy, as Terraform resources.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · github-deploy.tf, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># The access entry is what lets an IAM role authenticate to the cluster at all.
+resource "aws_eks_access_entry" "github_deploy" {
+  for_each = local.github_deploy
+
+  cluster_name      = module.eks.cluster_name
+  principal_arn     = aws_iam_role.github_deploy[each.key].arn
+  kubernetes_groups = [local.deployers_group]
+}
+
+# The managed edit policy, limited to one namespace. It has no Gateway API
+# rules, which is why the role is also in a Kubernetes group.
+resource "aws_eks_access_policy_association" "github_deploy" {
+  for_each = local.github_deploy
+
+  cluster_name  = module.eks.cluster_name
+  principal_arn = aws_eks_access_entry.github_deploy[each.key].principal_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSEditPolicy"
+
+  access_scope {
+    type       = "namespace"
+    namespaces = [var.app_namespace]
+  }
+}
+
+output "github_deploy_role_arn" {
+  description = "Role the GitHub Actions deploy job assumes. Null when no subject prefix is set."
+  value       = one([for role in aws_iam_role.github_deploy : role.arn])
+}</code></pre>
+    </figure>
+
+    <p>The association scopes <code>AmazonEKSEditPolicy</code> to the app namespace. The entry also puts the role in a Kubernetes group, <code>scores-deployers</code>. The next section is about why.</p>
+
+    <h3>3. Wire it into staging</h3>
+    <p>Create <code>project/infra/envs/staging/github.tf</code>, then pass the variable through in <code>main.tf</code>.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/envs/staging/github.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">variable "github_subject_prefix" {
+  description = "The repository part of the GitHub token's sub claim. Set it in terraform.tfvars, which is gitignored."
+  type        = string
+  default     = null
+}
+
+output "github_deploy_role_arn" {
+  value = module.cluster.github_deploy_role_arn
+}</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="diff">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · project/infra/envs/staging/main.tf</span>
+      </header>
+      <pre><code>  module "cluster" {
+    source = "../../modules/cluster"
+  
+    environment = "staging"
+    vpc_cidr    = "10.10.0.0/16"
+    alert_email = var.alert_email
+<span class="diff-add">+   github_subject_prefix = var.github_subject_prefix</span>  }</code></pre>
+    </figure>
+
+    <p>Set the value in <code>project/infra/envs/staging/terraform.tfvars</code>. That file is already gitignored, which keeps your IDs out of a public repository.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/envs/staging/terraform.tfvars</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">github_subject_prefix = "repo:OWNER@OWNER-ID/REPO@REPO-ID"</code></pre>
+    </figure>
+
+    <p>The two numbers are the numeric IDs GitHub assigned to the owner (your user or organization) and to the repository. The action's documentation says you can <a href="https://github.com/aws-actions/configure-aws-credentials">find your repository's prefix in its settings</a>. If your repository predates the change, the prefix is the plain <code>repo:OWNER/REPO</code>.</p>
+    <p>Apply both layers from <code>project/</code>. Run <code>terraform fmt</code> first, which also lines up the new argument in <code>main.tf</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">terraform fmt -recursive infra
+make bootstrap
+terraform -chdir=infra/envs/staging plan
+make up ENV=staging</code></pre>
+    </figure>
+
+    <p>Read the plan before <code>make up</code>. With staging already up, it should only want to add the role, its policy, the access entry, and the policy association. If it wants to change or destroy anything else, stop and find out why.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">What was checked here</span>
+      <p>These files pass <code>terraform fmt</code> and <code>terraform validate</code> when added to the Module 4 code. They haven't been applied to an AWS account, so no plan output is shown.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="gap">The gap in the stock policy</h2>
+    <p>In Lesson 1 the simulator said <code>edit</code> can't touch <code>gateways</code>. The same is true of <code>AmazonEKSEditPolicy</code>. Its <a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">permission table</a> lists Deployments, Services, CronJobs, ConfigMaps, and Secrets. It has no row for the <code>gateway.networking.k8s.io</code> group.</p>
+    <p>Your chart creates a Gateway and an HTTPRoute. Here's what happens when a deployer with only edit rights runs Helm. This is from a kind cluster, with a user bound to the built-in <code>edit</code> role in one namespace.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output from kind, Helm 4.3.3, user "ci" with edit in the namespace</span>
+      </header>
+      <pre><code>Release "scores" does not exist. Installing it now.
+Error: unable to continue with install: could not get information about the resource Gateway "scores-gateway" in namespace "team-a": gateways.gateway.networking.k8s.io "scores-gateway" is forbidden: User "ci" cannot get resource "gateways" in API group "gateway.networking.k8s.io" in the namespace "team-a"</code></pre>
+    </figure>
+
+    <p>Read it with Lesson 1's table: verb <code>get</code>, resource <code>gateways</code>, API group <code>gateway.networking.k8s.io</code>. Helm looks up every object in the chart before it installs, and that lookup is where it was refused.</p>
+    <p>You can't edit a stock access policy. So this is the second route: a Role you write, bound to the group the access entry put the pipeline's role in. Create <code>project/cluster-setup/rbac/deployers-gateway.yaml</code>.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/cluster-setup/rbac/deployers-gateway.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gateway-editor
+  namespace: scores
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "httproutes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deployers-edit-gateways
+  namespace: scores
+subjects:
+  - kind: Group
+    name: scores-deployers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gateway-editor</code></pre>
+    </figure>
+
+    <p>On kind, adding this Role to the same user made the same <code>helm upgrade --install</code> succeed, with the Gateway, the HTTPRoute, and everything else in the chart.</p>
+    <p>Apply it to staging as yourself, the admin. The Makefile keeps staging's kubeconfig in its own file.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make kubeconfig ENV=staging
+export KUBECONFIG=$PWD/.generated/staging.kubeconfig
+kubectl apply -f cluster-setup/rbac/deployers-gateway.yaml
+unset KUBECONFIG</code></pre>
+    </figure>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Two things the pipeline will never do</span>
+      <p>The edit policy can read namespaces but not create them, so the namespace has to exist first. It does: <code>make deploy</code> created <code>scores</code> in Module 4.</p>
+      <p>The feed key is the other. It went into the <code>feed</code> Secret from your shell in Module 4, and it stays there. The workflow never sees it, so it can't leak from a build log.</p>
+    </aside>
+
+    <h2 id="github">The GitHub side</h2>
+    <p>A <a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments">GitHub environment</a> is a named deployment target with its own secrets, variables, and optional rules such as required reviewers. A job opts in with <code>environment: staging</code>, and that's what puts <code>:environment:staging</code> in its token.</p>
+    <p>In your repository, open Settings, then Environments, and create one named <code>staging</code>. The name must match the Terraform module's <code>environment</code> exactly. Then add one variable and four secrets to it.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Name</th><th>Kind</th><th>Value: run from project/</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Name"><code>CLUSTER_NAME</code></td><td data-label="Kind">Variable</td><td data-label="Value"><code>terraform -chdir=infra/envs/staging output -raw cluster_name</code></td></tr>
+          <tr><td data-label="Name"><code>AWS_ROLE_ARN</code></td><td data-label="Kind">Secret</td><td data-label="Value"><code>terraform -chdir=infra/envs/staging output -raw github_deploy_role_arn</code></td></tr>
+          <tr><td data-label="Name"><code>DATABASE_HOST</code></td><td data-label="Kind">Secret</td><td data-label="Value"><code>terraform -chdir=infra/envs/staging output -raw database_host</code></td></tr>
+          <tr><td data-label="Name"><code>DATABASE_SECRET_ARN</code></td><td data-label="Kind">Secret</td><td data-label="Value"><code>terraform -chdir=infra/envs/staging output -raw database_secret_arn</code></td></tr>
+          <tr><td data-label="Name"><code>FINALS_TOPIC_ARN</code></td><td data-label="Kind">Secret</td><td data-label="Value"><code>terraform -chdir=infra/envs/staging output -raw finals_topic_arn</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>None of the four is a password. A role ARN is useless without a token that satisfies the trust policy. They're stored as <a href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets">secrets</a> because GitHub masks secret values in logs, and each contains your AWS account ID. In a public repository this course keeps that out of view.</p>
+    <p>The workflow could read Terraform outputs itself, the way <code>make deploy</code> does. But it would need to read the state bucket, and state holds far more than four values. Copying them once is the smaller grant.</p>
+
+    <h2 id="workflow">The workflow, step by step</h2>
+    <p>Create <code>.github/workflows/deploy-staging.yml</code> at the root of your repository. The reference copy is <code>solutions/module-05-team-ready/.github-workflows/deploy-staging.yml</code>. It's kept out of this course's own <code>.github/</code> so it doesn't try to run here.</p>
+    <p><strong>When it runs, and with what.</strong></p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · .github/workflows/deploy-staging.yml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">name: deploy-staging
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - project/services/**
+      - project/chart/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. A second push waits for the first to finish.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-west-2
+  CHART: project/chart/score-tracker
+  SERVICES: project/services
+  NAMESPACE: scores
+  RELEASE: scores</code></pre>
+    </figure>
+
+    <ul>
+      <li><code>on.push</code> with <code>paths</code>: a merge to <code>main</code> deploys, but only when the services or the chart changed.</li>
+      <li><code>permissions: contents: read</code> is the default for every job. Nothing gets write access to the repository.</li>
+      <li><a href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency"><code>concurrency</code></a> lets one deploy run at a time. Two Helm upgrades racing on one release is a failure you don't need to see.</li>
+    </ul>
+    <p><strong>The job, and the exchange.</strong></p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · deploy-staging.yml, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # The role's trust policy only accepts tokens from this environment.
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Trade the GitHub token for short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1</code></pre>
+    </figure>
+
+    <ul>
+      <li><code>environment: staging</code> sets the <code>sub</code> claim and makes the environment's secrets available to the job.</li>
+      <li><code>id-token: write</code> allows the job to request the token. It <a href="https://docs.github.com/en/actions/reference/security/oidc">doesn't grant write access to anything else</a>.</li>
+      <li><code>configure-aws-credentials</code> performs steps 1 to 4 of the exchange. <code>mask-aws-account-id</code> hides the account ID in the log.</li>
+      <li>QEMU and Buildx are there because the images are built for two architectures, as in Module 4.</li>
+    </ul>
+    <p>Every action is pinned to a <a href="https://docs.github.com/en/actions/reference/security/secure-use">full commit SHA</a>, with the release it belongs to in a comment. A tag like <code>v4</code> can be moved to different code by whoever controls the action's repository. A SHA can't. The trade-off is that updates only happen as a deliberate change. A tool such as Dependabot can open those update pull requests for you.</p>
+    <p><strong>Build, push, and read the digests.</strong></p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · deploy-staging.yml, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">      # Tags are immutable, so the commit SHA is the tag. If this commit was
+      # already pushed, the build is skipped and the existing digest is used.
+      - name: Build and push both images
+        id: images
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          for svc in api worker; do
+            repo="score-$svc"
+            digest="$(aws ecr describe-images --repository-name "$repo" \
+              --image-ids imageTag="$GITHUB_SHA" \
+              --query 'imageDetails[0].imageDigest' --output text 2&gt;/dev/null || true)"
+            if [ -z "$digest" ]; then
+              docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
+                --tag "$REGISTRY/$repo:$GITHUB_SHA" \
+                --metadata-file "$RUNNER_TEMP/image-$svc.json" --push "$SERVICES/$svc"
+              digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/image-$svc.json")"
+            fi
+            echo "$svc=$digest" &gt;&gt; "$GITHUB_OUTPUT"
+          done</code></pre>
+    </figure>
+
+    <p>The <code>docker buildx build</code> line is the one from <code>make images</code>, with one change: the tag is the commit SHA. Your ECR repositories are immutable, so a tag can be pushed once. A version number would need a human to bump it. A commit SHA is unique for free.</p>
+    <p>Re-running a workflow on the same commit would push the same tag twice. You saw what ECR says to that in Module 4:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output from Module 4, account ID replaced</span>
+      </header>
+      <pre><code>ERROR: failed to push 111122223333.dkr.ecr.us-west-2.amazonaws.com/score-worker:0.1.0: unknown: The image tag '0.1.0' already exists in the 'score-worker' repository and cannot be overwritten because the tag is immutable.</code></pre>
+    </figure>
+
+    <p>So the step asks ECR first. If the tag exists, it takes that image's digest and skips the build. Either way, the step's outputs are two digests, and the rest of the job uses only those.</p>
+    <p><strong>Deploy.</strong></p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · deploy-staging.yml, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Point kubectl and Helm at the cluster
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "${{ vars.CLUSTER_NAME }}"
+
+      - name: Write this environment's values
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          API_DIGEST: ${{ steps.images.outputs.api }}
+          WORKER_DIGEST: ${{ steps.images.outputs.worker }}
+          DATABASE_HOST: ${{ secrets.DATABASE_HOST }}
+          DATABASE_SECRET_ARN: ${{ secrets.DATABASE_SECRET_ARN }}
+          FINALS_TOPIC_ARN: ${{ secrets.FINALS_TOPIC_ARN }}
+        run: |
+          cat &gt; "$RUNNER_TEMP/values.yaml" &lt;&lt;VALUES
+          image:
+            api:
+              repository: $REGISTRY/score-api
+              digest: $API_DIGEST
+            worker:
+              repository: $REGISTRY/score-worker
+              digest: $WORKER_DIGEST
+          database:
+            mode: external
+            external:
+              host: $DATABASE_HOST
+              secretArn: $DATABASE_SECRET_ARN
+          notify:
+            mode: sns
+            snsTopicArn: $FINALS_TOPIC_ARN
+          gateway:
+            className: eks-auto-alb
+          VALUES
+
+      # The namespace and the feed Secret already exist. An admin made them in
+      # Module 4, and this role isn't allowed to create a namespace.
+      - name: Deploy the chart
+        run: &gt;
+          helm upgrade --install "$RELEASE" "$CHART"
+          --namespace "$NAMESPACE"
+          --values "$RUNNER_TEMP/values.yaml"
+          --wait --timeout 10m</code></pre>
+    </figure>
+
+    <p>This is <code>make deploy</code> with a different source for the values. The Makefile read Terraform outputs. The workflow reads the environment's secrets and the digests it just built. The Helm command is the same <a href="https://helm.sh/docs/helm/helm_upgrade/"><code>helm upgrade --install</code></a>, minus creating the namespace and the feed Secret.</p>
+    <p>Values reach the scripts through <code>env:</code>, not by pasting <code>${{ }}</code> expressions into shell. That keeps a strange value from being run as a command.</p>
+
+    <h2 id="ci">What ci.yml already checks</h2>
+    <p>The course repo has had a workflow all along, <code>.github/workflows/ci.yml</code>. It runs on every push and pull request, has <code>contents: read</code> and nothing else, and never touches AWS. Its four jobs are the gate in front of the deploy.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Job</th><th>What it runs</th><th>What a pass tells you</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Job"><code>services</code></td><td data-label="Runs"><code>npm ci</code>, typecheck, and tests, once each for <code>api</code> and <code>worker</code></td><td data-label="Pass means">The code compiles and its unit tests pass.</td></tr>
+          <tr><td data-label="Job"><code>chart</code></td><td data-label="Runs"><code>helm lint</code>, then <code>helm template</code> twice: kind defaults, and external database with SNS</td><td data-label="Pass means">Both shapes of the chart render. A typo in the EKS-only branches is caught without a cluster.</td></tr>
+          <tr><td data-label="Job"><code>terraform</code></td><td data-label="Runs"><code>terraform fmt -check</code>, then <code>init -backend=false</code> and <code>validate</code> in each root module</td><td data-label="Pass means">The configuration is consistent. No credentials are used, so it says nothing about what apply would do.</td></tr>
+          <tr><td data-label="Job"><code>smoke</code></td><td data-label="Runs">Creates a kind cluster, builds both images, installs the chart with <code>--wait</code>, and curls <code>/readyz</code>, <code>/api/games</code>, and <code>/</code></td><td data-label="Pass means">The images start, the api reaches Postgres, and it answers requests on a real cluster.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Each of those commands was run locally for this course and passed. In your own repository, point the workflow's <code>CHART</code> at <code>project/chart/score-tracker</code> and the Terraform loop at <code>project/infra</code>.</p>
+    <p>The two workflows are separate on purpose. <code>ci</code> runs on code nobody has reviewed yet, so it gets no AWS access. <code>deploy-staging</code> runs only on <code>main</code>. To connect them, <a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches">protect the branch</a> and require the <code>ci</code> checks before merging.</p>
+
+    <h2 id="run">Run it, and what to do when it fails</h2>
+    <p>Commit the workflow and merge it. It won't run yet, because it only triggers on changes under <code>project/services</code> or <code>project/chart</code>. Start it by hand from the Actions tab with "Run workflow", or change the chart's <code>api.pageTitle</code> default and merge that.</p>
+    <p>When the run is green, confirm from your laptop that staging runs what the pipeline built.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">export KUBECONFIG=$PWD/.generated/staging.kubeconfig
+helm history scores -n scores
+kubectl -n scores get deploy scores-api -o jsonpath='{..image}'
+unset KUBECONFIG</code></pre>
+    </figure>
+
+    <p>You're looking for a new revision in the history, and an image reference that ends in <code>@sha256:</code> followed by the digest printed in the run's build step.</p>
+    <p>A first run rarely goes green. Here are the failures this design can produce, in the order the job would hit them.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Where it stops</th><th>What you see</th><th>Cause and fix</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Stops at">Getting credentials</td><td data-label="You see"><code>Not authorized to perform sts:AssumeRoleWithWebIdentity</code></td><td data-label="Fix">The token's <code>sub</code> doesn't equal the trust policy's. Check the prefix form (with or without IDs), and that the environment name matches exactly.</td></tr>
+          <tr><td data-label="Stops at">Pushing</td><td data-label="You see">The "tag is immutable" error above</td><td data-label="Fix">The existence check didn't find the tag. Make sure the role has <code>ecr:DescribeImages</code>.</td></tr>
+          <tr><td data-label="Stops at">Helm, on every object</td><td data-label="You see">A <code>Forbidden</code> naming a core resource such as <code>secrets</code></td><td data-label="Fix">The access policy isn't associated, or is scoped to a different namespace than the one Helm is using.</td></tr>
+          <tr><td data-label="Stops at">Helm, on the Gateway</td><td data-label="You see">The <code>gateways</code> error from the kind run above</td><td data-label="Fix">The <code>gateway-editor</code> Role or its binding is missing, or the group name doesn't match the access entry's.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>The first message is quoted from the <a href="https://github.com/aws-actions/configure-aws-credentials">action's documentation</a>. The two outputs shown on this page are real, from Module 4 and from kind.</p>
+
+    <h2 id="teardown">Tear down or keep</h2>
+    <aside class="callout callout--warning">
+      <span class="callout__label">$ Decide now</span>
+      <p><strong>Tear down</strong> if you're stopping for the day: <code>make down ENV=staging</code> from <code>project/</code>. It removes the cluster, database, and load balancer, and with them the deploy role and access entry. The OIDC provider stays. It's free, and it lives in bootstrap.</p>
+      <p><strong>Keeping it buys you nothing here.</strong> Lessons 3, 4, and 5 run on kind, so staging would cost about $7 a day for no use.</p>
+      <p><strong>After any rebuild,</strong> two things in this lesson need redoing before the workflow passes again. Run <code>make up ENV=staging</code> and <code>make deploy ENV=staging</code>, then apply <code>cluster-setup/rbac/deployers-gateway.yaml</code> again, because it lives in the <code>scores</code> namespace and went with the cluster. Then update the <code>DATABASE_SECRET_ARN</code> environment secret, and any other value you copied from <code>terraform output</code>, because a new database gets a new secret.</p>
+      <p>While staging is down, the workflow will fail if it's triggered. That's expected. Nothing is deployed, and no credentials are at risk.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. Why is OIDC safer than an AWS access key stored as a repository secret?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>The OIDC token is encrypted, and an access key isn't.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Nothing long-lived is stored. Each run gets credentials that expire, and only if its token satisfies the role's trust policy.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>OIDC roles can't be given administrator permissions.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Short-lived, and tied to which repository and environment is asking." data-wrong="Not quite. Think about what&#x27;s left lying around after the job ends, and who else could use it."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. The trust policy requires <code>sub</code> to end with <code>:environment:staging</code>. A teammate removes <code>environment: staging</code> from the job. What happens?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>The job's token now ends with <code>:ref:refs/heads/main</code>, so AWS refuses to hand out credentials.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Nothing changes. The environment is only a label in the GitHub UI.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The job still gets credentials, but can't read the environment's secrets.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The environment is part of the claim, and the claim is what the trust policy checks." data-wrong="Not quite. Look at the table of sub formats: the environment changes the token itself."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. The role has <code>AmazonEKSEditPolicy</code> on namespace <code>scores</code>, and Helm fails with Forbidden on <code>gateways</code>. What's the smallest fix?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Swap the policy for <code>AmazonEKSClusterAdminPolicy</code>.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Remove the Gateway from the chart.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>A Role in <code>scores</code> for Gateway API resources, bound to a Kubernetes group that the access entry puts the role in.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Stock policies can&#x27;t be edited, so you add exactly the missing rule with RBAC." data-wrong="Not quite. Cluster admin fixes it by granting everything. Find the grant that covers only what was refused."></p>
+      </fieldset>
+
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"How does your pipeline authenticate to AWS and to the cluster, and what could someone do with it if they got a pull request merged into a fork?" Answer in under two minutes, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>A stored access key is long-lived and works from anywhere. OIDC swaps it for a per-run token and credentials that expire.</li>
+      <li>The IAM OIDC provider makes AWS trust GitHub's signature. The role's trust policy decides which tokens count, using the <code>sub</code> claim.</li>
+      <li><code>environment: staging</code> on the job is what puts the environment in <code>sub</code>. New repositories also carry numeric IDs in it.</li>
+      <li>IAM permissions cover AWS: push to two repositories, describe one cluster. The access entry and policy cover Kubernetes: edit, in one namespace.</li>
+      <li>The stock edit policy has no Gateway API rules. A small Role bound to a group on the access entry fills exactly that gap.</li>
+      <li>The workflow builds once, tags by commit SHA, and deploys by digest with the same Helm command you ran by hand.</li>
+      <li><code>ci.yml</code> proves the code, chart, and Terraform are sound without any cloud access. Deploy runs only after it, on <code>main</code>.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m5-l2" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (11)</summary>
+      <ul>
+        <li><a href="https://docs.github.com/en/actions/concepts/security/openid-connect">OpenID Connect</a>. GitHub, GitHub Docs. Why OIDC replaces long-lived cloud secrets.</li>
+        <li><a href="https://docs.github.com/en/actions/reference/security/oidc">OpenID Connect reference</a>. GitHub, GitHub Docs. The <code>sub</code> claim formats, the immutable format, and <code>id-token: write</code>.</li>
+        <li><a href="https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws">Configuring OpenID Connect in Amazon Web Services</a>. GitHub, GitHub Docs. Provider URL, audience, and the environment form of <code>sub</code>.</li>
+        <li><a href="https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments">Managing environments for deployment</a>. GitHub, GitHub Docs. Environments, their secrets, and protection rules.</li>
+        <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html">Create an OpenID Connect identity provider in IAM</a>. Amazon Web Services, IAM User Guide. What the provider is.</li>
+        <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html">Create a role for OpenID Connect federation</a>. Amazon Web Services, IAM User Guide. The required <code>sub</code> condition for GitHub.</li>
+        <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html">Security best practices in IAM</a>. Amazon Web Services, IAM User Guide. Temporary credentials for workloads.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-push-iam.html">IAM permissions for pushing an image to an Amazon ECR private repository</a>. Amazon Web Services, ECR User Guide. The push actions.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html">Review access policy permissions</a>. Amazon Web Services, EKS User Guide. What AmazonEKSEditPolicy allows, and what it leaves out.</li>
+        <li><a href="https://github.com/aws-actions/configure-aws-credentials">configure-aws-credentials</a>. Amazon Web Services, GitHub. Inputs, thumbprints, the immutable <code>sub</code> note, and the error text.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_upgrade/">helm upgrade</a>. The Helm Authors, helm.sh. <code>--install</code> and <code>--wait</code>.</li>
+      </ul>
+      <p>Also linked: <a href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets">Using secrets in GitHub Actions</a>, <a href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency">Control workflow concurrency</a>, <a href="https://docs.github.com/en/actions/reference/security/secure-use">Secure use reference</a>, and <a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches">About protected branches</a> (GitHub Docs), and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security_iam_service-with-iam.html">How Amazon ECS works with IAM</a> (ECS Developer Guide). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-05-team-ready/lesson-01-namespaces-rbac.html">← Namespaces and RBAC for a team</a>
+      <a class="btn" href="../module-05-team-ready/lesson-03-argo-cd.html">Argo CD, and promotion by pull request →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  var WANT = "repo:octo-org@123456/scores@456789:environment:staging";
+  var JOBS = [
+    { sub: "repo:octo-org@123456/scores@456789:environment:staging", why: "Same repository, same environment. Every character matches, so AWS returns credentials." },
+    { sub: "repo:octo-org@123456/scores@456789:ref:refs/heads/main", why: "Without an environment the claim names the branch. A job that skips the environment gets nothing." },
+    { sub: "repo:octo-org@123456/scores@456789:pull_request", why: "Pull request runs have their own form. Unreviewed code can't reach the deploy role." },
+    { sub: "repo:octo-org@123456/scores@456789:environment:prod", why: "Right repository, wrong environment. Prod gets its own role, with its own trust policy." },
+    { sub: "repo:someone-else@777001/scores@888002:environment:staging", why: "A fork is a different repository with different IDs. Naming an environment staging doesn't help it." }
+  ];
+
+  function show(i) {
+    document.querySelectorAll("[data-job]").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-job") === String(i) ? "true" : "false");
+    });
+    var ok = JOBS[i].sub === WANT;
+    el("sub-claim").textContent = "token carries          sub == " + JOBS[i].sub;
+    var v = el("sub-verdict");
+    v.setAttribute("data-state", ok ? "ok" : "bad");
+    v.textContent = ok ? "\u2713 Match. The role is assumed." : "\u2715 No match. AssumeRoleWithWebIdentity is refused.";
+    el("sub-why").textContent = JOBS[i].why;
+  }
+
+  document.querySelectorAll("[data-job]").forEach(function (b) {
+    b.addEventListener("click", function () { show(Number(b.getAttribute("data-job"))); });
+  });
+  show(0);
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "\u2713 " : "\u2715 ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

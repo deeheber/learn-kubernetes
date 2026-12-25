@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kustomize in ten minutes, and break and fix · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 3 · Helm</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 5</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 3 · Lesson 5</span>
+      <span class="tag">45 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Kustomize in ten minutes, and break and fix</h1>
+    <p>Helm isn't the only way to get one set of manifests into several environments. This lesson spends ten minutes on the other common tool, so you recognize it and can compare the two. Then you break your Helm release three ways and fix it.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>The <code>scores</code> release is running in <code>tracker</code> with autoscaling on, and the <code>demo</code> release is gone. Your Module 2 manifests are still in <code>project/k8s/</code>. The Kustomize part uses one of those files and never touches the cluster.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Say what Kustomize is, how teams usually lay it out, and where you'll meet it.</li>
+      <li>Build an overlay that changes a namespace, an image tag, a replica count, and one field by patch.</li>
+      <li>Give an honest two-minute comparison of Helm and Kustomize.</li>
+      <li>Tell apart three kinds of Helm failure by where they happen, and recover from each.</li>
+      <li>Answer the module's interview questions out loud.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#kustomize">What Kustomize is</a></li>
+        <li><a href="#exercise">The ten-minute exercise</a></li>
+        <li><a href="#compare">Helm or Kustomize</a></li>
+        <li><a href="#lab">Break and fix: three failures</a></li>
+        <li><a href="#interview">Module interview questions</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="kustomize">What Kustomize is</h2>
+    <p>Kustomize takes plain, valid Kubernetes YAML and applies changes on top of it. There are no placeholders and no template language. The <a href="https://kubectl.docs.kubernetes.io/guides/introduction/kustomize/">project describes the approach</a> as template-free: your base files stay ordinary manifests that <code>kubectl apply</code> would accept as they are.</p>
+    <p>The usual layout has two parts, and the Kubernetes docs call them <a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/">bases and overlays</a>.</p>
+    <ul>
+      <li>A <strong>base</strong> is a folder of manifests plus a <code>kustomization.yaml</code> that lists them.</li>
+      <li>An <strong>overlay</strong> is a folder, usually one per environment, whose <code>kustomization.yaml</code> points at a base and says what to change: a namespace, an image tag, a patch to one field.</li>
+    </ul>
+    <p>You don't install anything to use it. Kustomize has been <a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/">built into kubectl since version 1.14</a>: <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_kustomize/"><code>kubectl kustomize DIR</code></a> prints the result, and <code>kubectl apply -k DIR</code> applies it. You'll also meet it in GitOps tools. Both <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/">Argo CD</a> and <a href="https://fluxcd.io/flux/components/kustomize/kustomizations/">Flux</a> can build a Kustomize folder from Git and apply it.</p>
+    <p>In ECS terms: there's no equivalent. The nearest habit is keeping one task definition and overriding a few fields per environment in your deploy tooling.</p>
+
+    <h2 id="exercise">The ten-minute exercise</h2>
+    <p>You'll make a <code>demo</code> variant of your Module 2 api manifest without editing the original. Work in a scratch folder and delete it at the end.</p>
+
+    <h3>1. A base</h3>
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the project folder</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">mkdir -p kustomize-demo/base kustomize-demo/overlays/demo
+cp k8s/30-api.yaml kustomize-demo/base/api.yaml
+cd kustomize-demo</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · base/kustomization.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - api.yaml</code></pre>
+    </figure>
+
+    <p>Build it with <code>kubectl kustomize base</code>. You get your Deployment and Service back, with the keys sorted alphabetically and the Service first. Nothing else changed. A base with no changes is just a list of files.</p>
+
+    <h3>2. An overlay</h3>
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · overlays/demo/kustomization.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+namespace: scores-demo
+images:
+  - name: score-api
+    newTag: 0.2.0
+replicas:
+  - name: api
+    count: 3</code></pre>
+    </figure>
+
+    <p>Each of those keys is a built-in transformer from the <a href="https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/">kustomization file reference</a>. <code>namespace</code> sets the namespace on every object. <code>images</code> finds containers using the image <code>score-api</code> and changes the tag. <code>replicas</code> sets the count on the workload named <code>api</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl kustomize overlays/demo | grep -E 'namespace:|replicas:|image:'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>  namespace: scores-demo
+  namespace: scores-demo
+  replicas: 3
+        image: score-api:0.2.0</code></pre>
+      <p class="code-block__note">Real output, kubectl 1.36.1 with Kustomize 5.8.1 built in.</p>
+    </figure>
+
+    <p>Three changes, and <code>base/api.yaml</code> wasn't edited. Compare that with what the same three changes took in Helm: a placeholder in the template and an entry in <code>values.yaml</code> for each.</p>
+
+    <h3>3. A patch, and a real error</h3>
+    <p>The built-in transformers cover common fields. For anything else you write a patch: a fragment of YAML with just enough structure to say which object and which field. Raise the api's memory limit. Create <code>overlays/demo/more-memory.yaml</code>:</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · overlays/demo/more-memory.yaml, first attempt</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          resources:
+            limits:
+              memory: 256Mi</code></pre>
+    </figure>
+
+    <p>Add two lines to the end of <code>overlays/demo/kustomization.yaml</code> and build again.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · overlays/demo/kustomization.yaml, appended</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">patches:
+  - path: more-memory.yaml</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output of kubectl kustomize overlays/demo</span>
+      </header>
+      <pre><code>error: no resource matches strategic merge patch "Deployment.v1.apps/api.[noNs]": no matches for Id Deployment.v1.apps/api.[noNs]; failed to find unique target for patch Deployment.v1.apps/api.[noNs]</code></pre>
+      <p class="code-block__note">Real output.</p>
+    </figure>
+
+    <p>Read the id it was looking for: a Deployment named <code>api</code> with <code>[noNs]</code>, no namespace. Your base file says <code>namespace: scores</code>, because Module 2 wrote the namespace into every manifest. A patch has to identify its target exactly, and the namespace is part of the identity.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ The fix</span>
+      <p>Add <code>namespace: scores</code> under <code>metadata</code> in <code>more-memory.yaml</code>, below <code>name: api</code>. That's the namespace in the base, which is what the patch has to match. The overlay's <code>namespace: scores-demo</code> still rewrites it in the output.</p>
+    </aside>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">diff &lt;(kubectl kustomize base) &lt;(kubectl kustomize overlays/demo)</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>7c7
+&lt;   namespace: scores
+---
+&gt;   namespace: scores-demo
+21c21
+&lt;   namespace: scores
+---
+&gt;   namespace: scores-demo
+23c23
+&lt;   replicas: 2
+---
+&gt;   replicas: 3
+44c44
+&lt;         image: score-api:0.1.0
+---
+&gt;         image: score-api:0.2.0
+60c60
+&lt;             memory: 192Mi
+---
+&gt;             memory: 256Mi</code></pre>
+      <p class="code-block__note">Real output. Five lines differ, and each traces to one line in the overlay.</p>
+    </figure>
+
+    <p>That diff shows the case for Kustomize: an environment is a short, readable list of differences from a base that's valid on its own. To apply it you'd run <code>kubectl apply -k overlays/demo</code>. Don't run it. The <code>scores-demo</code> namespace doesn't exist, and you're done here.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · clean up</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">cd .. &amp;&amp; rm -r kustomize-demo</code></pre>
+    </figure>
+
+    <h2 id="compare">Helm or Kustomize</h2>
+    <p>You'll be asked this. They solve overlapping problems in different ways, and plenty of teams use both.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Question</th><th>Helm</th><th>Kustomize</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Question">How does it vary a manifest?</td><td data-label="Helm">Templates with placeholders, filled from values.</td><td data-label="Kustomize">Patches and transformers over plain YAML.</td></tr>
+          <tr><td data-label="Question">Is the source valid YAML?</td><td data-label="Helm">No. It only becomes YAML after rendering.</td><td data-label="Kustomize">Yes. A base applies as it is.</td></tr>
+          <tr><td data-label="Question">Conditions and loops?</td><td data-label="Helm">Yes: <code>if</code>, <code>range</code>, helpers. Your database switch relies on it.</td><td data-label="Kustomize">No logic. You add or leave out resources per overlay.</td></tr>
+          <tr><td data-label="Question">Packaging and sharing?</td><td data-label="Helm">Versioned charts in repositories. Most third-party software ships this way.</td><td data-label="Kustomize">A folder in Git that others reference.</td></tr>
+          <tr><td data-label="Question">Release history and rollback?</td><td data-label="Helm">Built in: revisions, <code>helm rollback</code>.</td><td data-label="Kustomize">None. History is your Git log, and rollback is applying an older commit.</td></tr>
+          <tr><td data-label="Question">Removing what you no longer declare?</td><td data-label="Helm">Tracked per release. <code>helm uninstall</code> removes it all.</td><td data-label="Kustomize">Not tracked by a plain <code>kubectl apply -k</code>. A GitOps tool usually handles pruning.</td></tr>
+          <tr><td data-label="Question">Main cost?</td><td data-label="Helm">Text templating: indentation bugs, and templates that are hard to read.</td><td data-label="Kustomize">Many small patch files, and patches that must match their target exactly.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>They also combine. A GitOps tool can render a chart and then apply its own changes. Argo CD, for one, <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/helm/">uses Helm only to render templates</a> and manages the lifecycle itself. You'll see that in Module 5.</p>
+    <p>This course uses Helm for the app because the chart needs real conditions (an in-cluster database or an external one), because almost every add-on you'll install comes as a chart, and because release history is worth having while you learn.</p>
+    <p>That's a choice for this project. A team with simple per-environment differences and a GitOps tool can do very well with Kustomize alone.</p>
+
+    <hr class="divider">
+
+    <h2 id="lab">Break and fix: three failures</h2>
+    <p>Helm can fail at three different moments, and each one leaves the cluster in a different state. Knowing which moment you're in tells you whether anything needs cleaning up. Cause each one on the <code>scores</code> release, from <code>project/chart</code>.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>Parsing the command</strong> Helm can't read your flags.<span class="chain__owns">nothing rendered, nothing sent</span></li>
+        <li><strong>Rendering the templates</strong> A guardrail or a template error stops the render.<span class="chain__owns">nothing sent</span></li>
+        <li><strong>Running in the cluster</strong> The objects were accepted and the Pods don't become ready.<span class="chain__owns">a failed revision, cluster half-changed</span></li>
+      </ol>
+      <figcaption class="figure__caption">The first two are free: no revision is recorded and the cluster never hears about them. Only the third needs recovery.</figcaption>
+    </figure>
+
+    <h3>Failure 1: the comma</h3>
+    <p><strong>Break it.</strong> Follow three teams with <code>--set</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · this is meant to fail</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade scores score-tracker -n tracker -f values-local.yaml \
+  --set league.followedTeams=SEA,BOS,TOR --wait</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error: failed parsing --set data: key "BOS" has no value (cannot end with ,)</code></pre>
+      <p class="code-block__note">Real output, Helm 4.3.3.</p>
+    </figure>
+
+    <p><strong>Diagnose.</strong> The words <code>failed parsing --set data</code> place it at the first moment: Helm never got as far as your chart. Confirm nothing happened with <code>helm history scores -n tracker --max 2</code>. The newest revision is the same one as before, still <code>deployed</code>.</p>
+    <p><strong>Fix.</strong> Commas separate <code>--set</code> pairs. Put the value in <code>values-local.yaml</code> as <code>followedTeams: SEA,BOS,TOR</code> and pass the file. Set it back to <code>SEA,BOS</code> afterwards if you'd like the lesson outputs to keep matching yours.</p>
+
+    <h3>Failure 2: a missing required value</h3>
+    <p><strong>Break it.</strong> Switch to the external database and forget everything it needs.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · this is meant to fail</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade scores score-tracker -n tracker -f values-local.yaml \
+  --set database.mode=external --wait</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error: UPGRADE FAILED: execution error at (score-tracker/templates/worker.yaml:45:20): database.external.secretArn is required when database.mode is external</code></pre>
+      <p class="code-block__note">Real output, Helm 4.3.3.</p>
+    </figure>
+
+    <p><strong>Diagnose.</strong> <code>execution error at</code> a template file and line is the second moment: the render stopped. The message after it is the one you wrote in Lesson 2. Again, <code>helm history</code> shows no new revision, and <code>kubectl -n tracker get pods</code> shows the same Pods with the same ages.</p>
+    <p>Think about what the alternative would have been. Without the guardrail, this command would have removed the in-cluster Postgres StatefulSet from the release and pointed the api at an empty host name. The guardrail turned an outage into a one-line error.</p>
+    <p><strong>Fix.</strong> Nothing to undo. In real use you'd supply the host and the ARN in that environment's values file, as in <code>values-eks.example.yaml</code>.</p>
+
+    <h3>Failure 3: an upgrade that can't become ready</h3>
+    <p><strong>Break it.</strong> A classic typo: a CPU request of <code>64</code> where <code>64m</code> was meant. That asks for 64 whole cores per Pod.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · this is meant to fail, after 45 seconds</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade scores score-tracker -n tracker -f values-local.yaml \
+  --set api.resources.requests.cpu=64 --wait --timeout 45s</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Error: UPGRADE FAILED: resource Deployment/m3-lab/scores-api not ready. status: InProgress, message: Updated: 1/2
+context deadline exceeded</code></pre>
+      <p class="code-block__note">Real output from a check run in a namespace named <code>m3-lab</code>. Yours says <code>tracker</code>.</p>
+    </figure>
+
+    <p><strong>Diagnose.</strong> It's the same error text as the bad image tag in Lesson 3. Helm only knows the Deployment didn't become ready. Before you look below, decide which three commands you'd run. Then run them.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n tracker get pods
+kubectl -n tracker get events --field-selector reason=FailedScheduling
+helm history scores -n tracker --max 3
+helm get values scores -n tracker</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · long lines trimmed</span>
+      </header>
+      <pre><code>NAME                          READY   STATUS    RESTARTS   AGE
+scores-api-56677f784b-bflzd   1/1     Running   0          19m
+scores-api-56677f784b-mxtx5   1/1     Running   0          25m
+scores-api-6b846d5b9f-6wlf7   0/1     Pending   0          45s
+scores-postgres-0             1/1     Running   0          25m
+
+LAST SEEN   TYPE      REASON             OBJECT                            MESSAGE
+45s         Warning   FailedScheduling   pod/scores-api-6b846d5b9f-6wlf7   0/1 nodes are available: 1 Insufficient cpu. [trimmed]
+
+REVISION	UPDATED                 	STATUS    	CHART              	APP VERSION	DESCRIPTION
+10      	Thu Dec 24 12:56:46 2026	superseded	score-tracker-0.1.0	0.1.0      	Rollback to 8
+11      	Thu Dec 24 12:57:03 2026	deployed  	score-tracker-0.1.0	0.1.0      	Upgrade complete
+12      	Thu Dec 24 13:16:55 2026	failed    	score-tracker-0.1.0	0.1.0      	Upgrade "scores" failed: [trimmed]
+
+USER-SUPPLIED VALUES:
+api:
+  autoscaling:
+    enabled: true
+  resources:
+    requests:
+      cpu: 64
+league:
+  followedTeams: SEA,BOS</code></pre>
+      <p class="code-block__note">Real output from the check run. Its values also had the Gateway switched off, which is left out here. Your revision numbers will differ.</p>
+    </figure>
+
+    <p>Walk the evidence in order.</p>
+    <ol>
+      <li>The new Pod is <code>Pending</code>, so it was never placed on a node. That rules out the image and the app.</li>
+      <li>The scheduler's event says why: <code>Insufficient cpu</code>.</li>
+      <li><code>helm history</code> shows a <code>failed</code> revision on top of a <code>deployed</code> one. The two old Pods are still serving.</li>
+      <li><code>helm get values</code> shows what the failed revision was given, and there's the typo: <code>cpu: 64</code>.</li>
+    </ol>
+    <p>That last command is worth remembering. When someone else's upgrade fails, the values they passed are stored with the revision. Add <code>--revision N</code> to read any earlier one.</p>
+
+    <p><strong>Fix.</strong> You have two ways out. Rolling back to the last good revision works, as in Lesson 3. But here you know exactly what was wrong and the values file is correct, so roll forward: run the upgrade again without the bad flag.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm upgrade scores score-tracker -n tracker -f values-local.yaml --wait
+helm history scores -n tracker --max 3
+kubectl -n tracker get pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output · long lines trimmed</span>
+      </header>
+      <pre><code>REVISION	UPDATED                 	STATUS    	CHART              	APP VERSION	DESCRIPTION
+11      	Thu Dec 24 12:57:03 2026	superseded	score-tracker-0.1.0	0.1.0      	Upgrade complete
+12      	Thu Dec 24 13:16:55 2026	failed    	score-tracker-0.1.0	0.1.0      	Upgrade "scores" failed: [trimmed]
+13      	Thu Dec 24 13:17:40 2026	deployed  	score-tracker-0.1.0	0.1.0      	Upgrade complete
+
+NAME                          READY   STATUS    RESTARTS   AGE
+scores-api-56677f784b-bflzd   1/1     Running   0          19m
+scores-api-56677f784b-mxtx5   1/1     Running   0          25m
+scores-postgres-0             1/1     Running   0          25m</code></pre>
+      <p class="code-block__note">Real output from the check run.</p>
+    </figure>
+
+    <p>The Pending Pod is gone and the two original Pods never restarted. Look at their ages. The failed revision stays in the history as a record. That's the outcome you want: the mistake is on record and there was no downtime.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">The pattern across all three</span>
+      <p>Read the first words of the error to find the moment. <code>failed parsing</code>: fix the command. <code>execution error at</code>: fix the values or the template. <code>not ready</code>: go to <code>kubectl</code> for the cause, then choose between rolling back and rolling forward.</p>
+    </aside>
+
+    <h3>Optional: free up your laptop</h3>
+    <p>The next module works in AWS. If you'd like your laptop's resources back in the meantime, remove the local release. Reinstalling it is one command. The last command deletes the local database's volume, which is fine because the worker can refill it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · optional</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm uninstall scores -n tracker
+kubectl -n tracker delete pvc data-scores-postgres-0</code></pre>
+    </figure>
+
+    <hr class="divider">
+
+    <h2 id="interview">Module interview questions</h2>
+    <p>Answer each one out loud before you open the answer. The answers are short on purpose. Yours should have more of your own run in them.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="drill-title">
+      <p class="tool-frame__title">
+        <span id="drill-title">Interview drill</span>
+        <span class="tag"><output id="drill-count">0</output> of 8 opened</span>
+      </p>
+      <div class="grid grid--2" id="drill">
+        <div class="card">
+          <p><strong>1. What is Helm, in one breath?</strong></p>
+          <button class="btn" type="button" aria-expanded="false" aria-controls="drill-a1">Show an answer</button>
+          <div id="drill-a1" hidden>
+            <p>A client-side tool that renders templated manifests from values, packages them as versioned charts, and tracks each install as a release with numbered revisions. Nothing from Helm runs in the cluster.</p>
+          </div>
+        </div>
+        <div class="card">
+          <p><strong>2. Chart <code>version</code> versus <code>appVersion</code>?</strong></p>
+          <button class="btn" type="button" aria-expanded="false" aria-controls="drill-a2">Show an answer</button>
+          <div id="drill-a2" hidden>
+            <p><code>version</code> is the chart's own SemVer and changes when templates or defaults change. <code>appVersion</code> describes the application inside. In this chart it's the default image tag.</p>
+          </div>
+        </div>
+        <div class="card">
+          <p><strong>3. Why must selector labels stay stable?</strong></p>
+          <button class="btn" type="button" aria-expanded="false" aria-controls="drill-a3">Show an answer</button>
+          <div id="drill-a3" hidden>
+            <p>A Deployment's selector can't change after creation, and a Service selector that changes drops the old Pods mid-rollout. So selectors carry only name and instance. Labels that change per version go on the object, not in the selector.</p>
+          </div>
+        </div>
+        <div class="card">
+          <p><strong>4. How do you configure one chart for several environments?</strong></p>
+          <button class="btn" type="button" aria-expanded="false" aria-controls="drill-a4">Show an answer</button>
+          <div id="drill-a4" hidden>
+            <p>Defaults in <code>values.yaml</code> that work locally, plus a small values file per environment passed with <code>-f</code>. Precedence is defaults, then files left to right, then <code>--set</code>. Guardrails with <code>required</code> and <code>fail</code> catch bad combinations at render time.</p>
+          </div>
+        </div>
+        <div class="card">
+          <p><strong>5. Where do secrets go?</strong></p>
+          <button class="btn" type="button" aria-expanded="false" aria-controls="drill-a5">Show an answer</button>
+          <div id="drill-a5" hidden>
+            <p>Not in values. Values end up in Git and in the release's stored record. The chart takes the name of an existing Secret, or on AWS an ARN that the Pod resolves with its own identity.</p>
+          </div>
+        </div>
+        <div class="card">
+          <p><strong>6. Where does Helm keep release state?</strong></p>
+          <button class="btn" type="button" aria-expanded="false" aria-controls="drill-a6">Show an answer</button>
+          <div id="drill-a6" hidden>
+            <p>In Secrets in the release's namespace, one per revision, ten kept by default. So the history travels with the cluster, and reading it requires access to Secrets.</p>
+          </div>
+        </div>
+        <div class="card">
+          <p><strong>7. An upgrade failed. What now?</strong></p>
+          <button class="btn" type="button" aria-expanded="false" aria-controls="drill-a7">Show an answer</button>
+          <div id="drill-a7" hidden>
+            <p>Old Pods are still serving. Find the cause with <code>kubectl</code> events and Pod status. Read <code>helm history</code>, then roll back to the newest deployed or superseded revision by number, or fix the values and upgrade again. Never roll back to a failed revision. In a pipeline, use <code>--rollback-on-failure</code>.</p>
+          </div>
+        </div>
+        <div class="card">
+          <p><strong>8. Helm or Kustomize?</strong></p>
+          <button class="btn" type="button" aria-expanded="false" aria-controls="drill-a8">Show an answer</button>
+          <div id="drill-a8" hidden>
+            <p>Helm templates and packages, with logic and release history, at the cost of text templating. Kustomize patches plain YAML with no logic and no release tracking, and is easy to read. Third-party software mostly ships as charts. Many teams use both.</p>
+          </div>
+        </div>
+      </div>
+      <p class="tool-frame__status" id="drill-msg" role="status" aria-live="polite">Say your answer first. Then open the card.</p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. What's the core difference in how Helm and Kustomize change a manifest?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>Helm edits objects in the cluster. Kustomize edits files.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Helm fills placeholders in templates from values. Kustomize applies patches and transformers on top of plain, valid YAML.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Kustomize is Helm's templating engine under another name.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Templating versus patching is the whole distinction." data-wrong="Not quite. Think about what base/api.yaml looked like: could kubectl apply it as it was?"></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. <code>helm upgrade</code> prints <code>execution error at (.../worker.yaml:45:20): ... is required</code>. What state is the cluster in?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Unchanged. The render stopped before anything was sent, and no revision was recorded.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>Half-upgraded, with a failed revision in the history.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Rolled back automatically to the previous revision.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Render-time failures are free. That's what guardrails buy you." data-wrong="Not quite. Look at which of the three moments an execution error belongs to."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. After a failed upgrade, a new api Pod sits in <code>Pending</code>. Which command gets you closest to the cause?</legend>
+        <label><input type="radio" name="q3" value="a"> <span><code>kubectl logs</code> on the Pending Pod.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span><code>helm lint</code> on the chart.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>The Pod's events, with <code>kubectl describe pod</code> or <code>kubectl get events</code>. A Pending Pod has a scheduling reason there.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Pending means no container ever started, so there are no logs. The scheduler's event has the reason." data-wrong="Not quite. A Pending Pod hasn't started a container, so it has nothing to log."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"Walk me through how your app gets from a values file to running Pods, and what happens when that goes wrong." Take three minutes. Cover rendering, the release record, <code>--wait</code>, and your recovery steps. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Kustomize changes plain YAML with overlays and patches. It has no templates, no logic, and no release tracking, and it's built into kubectl.</li>
+      <li>A Kustomize patch must match its target's full identity, namespace included.</li>
+      <li>Helm gives you logic, packaging, and release history. The price is text templating. Many teams use both tools.</li>
+      <li>Helm fails at three moments: parsing flags, rendering templates, and running in the cluster. Only the last one changes anything.</li>
+      <li>For a failed revision, get the cause from <code>kubectl</code>, the inputs from <code>helm get values</code>, and then roll back by number or roll forward with corrected values.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m3-l5" aria-pressed="false">Mark this lesson complete</button>
+      <a class="btn" href="../tools/manifest-explorer.html">Open the manifest explorer</a>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (9)</summary>
+      <ul>
+        <li><a href="https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/">Declarative Management of Kubernetes Objects Using Kustomize</a>. The Kubernetes Authors, kubernetes.io. Bases, overlays, and Kustomize inside kubectl.</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_kustomize/">kubectl kustomize</a>. The Kubernetes Authors, kubernetes.io. Building a kustomization directory.</li>
+        <li><a href="https://kubectl.docs.kubernetes.io/guides/introduction/kustomize/">Introduction to Kustomize</a>. Kubernetes SIG CLI, kubectl.docs.kubernetes.io. The template-free approach.</li>
+        <li><a href="https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/">The Kustomization File</a>. Kubernetes SIG CLI, kubectl.docs.kubernetes.io. <code>namespace</code>, <code>images</code>, <code>replicas</code>, <code>patches</code>.</li>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/">Kustomize</a> and <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/helm/">Helm</a>. The Argo CD Authors, argo-cd.readthedocs.io. How Argo CD uses each tool.</li>
+        <li><a href="https://fluxcd.io/flux/components/kustomize/kustomizations/">Kustomization</a>. The Flux Authors, fluxcd.io. Flux building and applying Kustomize folders.</li>
+        <li><a href="https://helm.sh/docs/intro/using_helm/">Using Helm</a>. The Helm Authors, helm.sh. The format and limits of <code>--set</code>.</li>
+        <li><a href="https://helm.sh/docs/chart_template_guide/function_list/">Template Function List</a>. The Helm Authors, helm.sh. <code>required</code> and <code>fail</code>.</li>
+        <li><a href="https://helm.sh/docs/helm/helm_get_values/">helm get values</a>. The Helm Authors, helm.sh. Reading the values of any revision.</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="lesson-04-third-party-charts.html">← Third-party charts, and two releases side by side</a>
+      <a class="btn" href="../module-04-eks/lesson-01-terraform-state-budget.html">Terraform refresher, your state bucket, and a budget alert →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var opened = {};
+  var countEl = document.getElementById("drill-count");
+  var msgEl = document.getElementById("drill-msg");
+
+  document.querySelectorAll("#drill button[aria-controls]").forEach(function (btn) {
+    var id = btn.getAttribute("aria-controls");
+    var answer = document.getElementById(id);
+    btn.addEventListener("click", function () {
+      var show = btn.getAttribute("aria-expanded") !== "true";
+      btn.setAttribute("aria-expanded", show ? "true" : "false");
+      btn.textContent = show ? "Hide the answer" : "Show an answer";
+      answer.hidden = !show;
+      if (show) opened[id] = true;
+      var n = Object.keys(opened).length;
+      countEl.textContent = n;
+      msgEl.textContent = n === 8
+        ? "✓ All eight opened. Now do them again tomorrow without opening any."
+        : "Say your answer first. Then open the card.";
+    });
+  });
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,238 @@
+{
+  "title": "Learn Kubernetes",
+  "objective": "I can take a multi-service app from my laptop to EKS using Helm and Terraform, hand the repo to a team as a starting template, and answer interview questions about every piece of it.",
+  "storage_prefix": "lk8s_",
+  "modules": [
+    {
+      "id": "m0",
+      "title": "Orientation",
+      "dir": "module-00-orientation",
+      "cost": "free",
+      "lessons": [
+        {
+          "id": "m0-l1",
+          "title": "Tools, and your uninstall list",
+          "file": "module-00-orientation/lesson-01-tools.html"
+        },
+        {
+          "id": "m0-l2",
+          "title": "The ECS-to-Kubernetes map",
+          "file": "module-00-orientation/lesson-02-ecs-map.html"
+        },
+        {
+          "id": "m0-l3",
+          "title": "A local cluster that answers a request",
+          "file": "module-00-orientation/lesson-03-local-cluster.html"
+        }
+      ]
+    },
+    {
+      "id": "m1",
+      "title": "Building blocks",
+      "dir": "module-01-building-blocks",
+      "cost": "free",
+      "lessons": [
+        {
+          "id": "m1-l1",
+          "title": "Reconciliation: you declare, the cluster converges",
+          "file": "module-01-building-blocks/lesson-01-reconciliation.html"
+        },
+        {
+          "id": "m1-l2",
+          "title": "Pods, Deployments, and Services",
+          "file": "module-01-building-blocks/lesson-02-pods-deployments-services.html"
+        },
+        {
+          "id": "m1-l3",
+          "title": "ConfigMaps, Secrets, namespaces, and labels",
+          "file": "module-01-building-blocks/lesson-03-config-and-labels.html"
+        },
+        {
+          "id": "m1-l4",
+          "title": "Probes, requests, and limits",
+          "file": "module-01-building-blocks/lesson-04-probes-and-resources.html"
+        },
+        {
+          "id": "m1-l5",
+          "title": "Break and fix: four ways a Pod fails",
+          "file": "module-01-building-blocks/lesson-05-break-and-fix.html"
+        }
+      ]
+    },
+    {
+      "id": "m2",
+      "title": "The project on raw manifests",
+      "dir": "module-02-manifests",
+      "cost": "free",
+      "lessons": [
+        {
+          "id": "m2-l1",
+          "title": "Meet the score tracker and build its images",
+          "file": "module-02-manifests/lesson-01-score-tracker-images.html"
+        },
+        {
+          "id": "m2-l2",
+          "title": "Postgres with a StatefulSet and a volume",
+          "file": "module-02-manifests/lesson-02-postgres-statefulset.html"
+        },
+        {
+          "id": "m2-l3",
+          "title": "The api behind a Gateway route",
+          "file": "module-02-manifests/lesson-03-api-gateway-route.html"
+        },
+        {
+          "id": "m2-l4",
+          "title": "CronJobs for scores and standings",
+          "file": "module-02-manifests/lesson-04-cronjobs.html"
+        },
+        {
+          "id": "m2-l5",
+          "title": "Rollouts, rollbacks, and break and fix",
+          "file": "module-02-manifests/lesson-05-rollouts-break-and-fix.html"
+        }
+      ]
+    },
+    {
+      "id": "m3",
+      "title": "Helm",
+      "dir": "module-03-helm",
+      "cost": "free",
+      "lessons": [
+        {
+          "id": "m3-l1",
+          "title": "From manifests to a chart",
+          "file": "module-03-helm/lesson-01-manifests-to-chart.html"
+        },
+        {
+          "id": "m3-l2",
+          "title": "Values per environment",
+          "file": "module-03-helm/lesson-02-values-per-environment.html"
+        },
+        {
+          "id": "m3-l3",
+          "title": "Install, upgrade, rollback",
+          "file": "module-03-helm/lesson-03-install-upgrade-rollback.html"
+        },
+        {
+          "id": "m3-l4",
+          "title": "Third-party charts, and two releases side by side",
+          "file": "module-03-helm/lesson-04-third-party-charts.html"
+        },
+        {
+          "id": "m3-l5",
+          "title": "Kustomize in ten minutes, and break and fix",
+          "file": "module-03-helm/lesson-05-kustomize-break-and-fix.html"
+        }
+      ]
+    },
+    {
+      "id": "m4",
+      "title": "EKS with Terraform",
+      "dir": "module-04-eks",
+      "cost": "paid",
+      "lessons": [
+        {
+          "id": "m4-l1",
+          "title": "Terraform refresher, your state bucket, and a budget alert",
+          "file": "module-04-eks/lesson-01-terraform-state-budget.html"
+        },
+        {
+          "id": "m4-l2",
+          "title": "The staging cluster with EKS Auto Mode",
+          "file": "module-04-eks/lesson-02-staging-cluster.html"
+        },
+        {
+          "id": "m4-l3",
+          "title": "Images to ECR, and who can reach the cluster",
+          "file": "module-04-eks/lesson-03-ecr-and-access.html"
+        },
+        {
+          "id": "m4-l4",
+          "title": "RDS and Secrets Manager",
+          "file": "module-04-eks/lesson-04-rds-secrets-manager.html"
+        },
+        {
+          "id": "m4-l5",
+          "title": "Pod Identity: AWS access for a Pod",
+          "file": "module-04-eks/lesson-05-pod-identity.html"
+        },
+        {
+          "id": "m4-l6",
+          "title": "A Gateway on a load balancer",
+          "file": "module-04-eks/lesson-06-gateway-load-balancer.html"
+        },
+        {
+          "id": "m4-l7",
+          "title": "Deploy the chart, and break and fix",
+          "file": "module-04-eks/lesson-07-deploy-break-and-fix.html"
+        }
+      ]
+    },
+    {
+      "id": "m5",
+      "title": "Team-ready",
+      "dir": "module-05-team-ready",
+      "cost": "paid",
+      "lessons": [
+        {
+          "id": "m5-l1",
+          "title": "Namespaces and RBAC for a team",
+          "file": "module-05-team-ready/lesson-01-namespaces-rbac.html"
+        },
+        {
+          "id": "m5-l2",
+          "title": "GitHub Actions to staging with OIDC",
+          "file": "module-05-team-ready/lesson-02-github-actions-oidc.html"
+        },
+        {
+          "id": "m5-l3",
+          "title": "Argo CD, and promotion by pull request",
+          "file": "module-05-team-ready/lesson-03-argo-cd.html"
+        },
+        {
+          "id": "m5-l4",
+          "title": "Metrics, logs, and autoscaling",
+          "file": "module-05-team-ready/lesson-04-metrics-logs-autoscaling.html"
+        },
+        {
+          "id": "m5-l5",
+          "title": "Upgrades, and break and fix",
+          "file": "module-05-team-ready/lesson-05-upgrades-break-and-fix.html"
+        }
+      ]
+    },
+    {
+      "id": "m6",
+      "title": "Capstone: promotion",
+      "dir": "module-06-promotion",
+      "cost": "paid",
+      "lessons": [
+        {
+          "id": "m6-l1",
+          "title": "A prod cluster from the same module",
+          "file": "module-06-promotion/lesson-01-prod-cluster.html"
+        },
+        {
+          "id": "m6-l2",
+          "title": "Promote by hand: same digest, same chart",
+          "file": "module-06-promotion/lesson-02-promote-by-hand.html"
+        },
+        {
+          "id": "m6-l3",
+          "title": "Promote through the pipeline, and roll back a bad release",
+          "file": "module-06-promotion/lesson-03-pipeline-promotion-rollback.html"
+        },
+        {
+          "id": "m6-l4",
+          "title": "Acceptance checklist and interview drill",
+          "file": "module-06-promotion/lesson-04-acceptance-and-drill.html"
+        }
+      ]
+    }
+  ],
+  "progress": {
+    "completed": [],
+    "current": "m0-l1",
+    "updated": "2026-12-24"
+  }
+}

@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pod Identity: AWS access for a Pod · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 4 · EKS with Terraform</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 5</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 4 · Lesson 5</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--paid">$ Costs money in AWS</span>
+    </div>
+    <h1>Pod Identity: AWS access for a Pod</h1>
+    <p>The api needs to read one secret. The worker needs that and one SNS topic. Nothing else in the cluster should get either. This lesson gives each workload its own IAM role, and shows the naming mistake that would have left both with nothing.</p>
+  </header>
+
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">$ This lesson costs money</span>
+      <p><strong>Creates:</strong> one SNS topic, two IAM roles, and two EKS Pod Identity associations. None of these bills by the hour. The cluster, NAT gateway, and database from earlier lessons keep billing while they're up.</p>
+      <p><strong>Costs:</strong> about $0.30 an hour, or $7 a day, for one full environment at us-west-2 list prices on 2026-12-24. That figure includes the one <code>c6a.large</code> node seen in the test run. It rises with more nodes.</p>
+      <p><strong>To stop paying:</strong> <code>make down ENV=staging</code>. The last step of this lesson walks you through it.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Staging has a cluster, a private database, and a password in Secrets Manager that nothing is allowed to read yet. If you tore staging down, rebuild it with <code>terraform -chdir=infra/envs/staging apply</code> from <code>project/</code>. You can write this lesson's files while it runs.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Explain why Pods shouldn't use static keys or the node's role.</li>
+      <li>Describe the three parts of Pod Identity: a trust policy, a role per workload, and an association.</li>
+      <li>Write least-privilege policies for two workloads from one block of Terraform.</li>
+      <li>Explain why the ServiceAccount name in the association must match the Helm release.</li>
+      <li>Describe IRSA well enough to work on a cluster that uses it.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#problem">The problem</a></li>
+        <li><a href="#how">How Pod Identity works</a></li>
+        <li><a href="#topic">Something for the worker to call</a></li>
+        <li><a href="#roles">One role per workload</a></li>
+        <li><a href="#names">The name has to match exactly</a></li>
+        <li><a href="#irsa">IRSA, for the clusters you'll inherit</a></li>
+        <li><a href="#apply">Apply it</a></li>
+        <li><a href="#proof">What least privilege looks like</a></li>
+        <li><a href="#keep">Tear down now or keep it running</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="problem">The problem</h2>
+    <p>Every AWS API call has to be signed with credentials. Your Pods need to make two kinds of call: <code>secretsmanager:GetSecretValue</code> for the database password, and <code>sns:Publish</code> when a followed team's game ends. So where do the credentials come from?</p>
+    <ul>
+      <li><strong>Access keys in a Kubernetes Secret.</strong> They work, they never expire by themselves, and they leak. Don't use them.</li>
+      <li><strong>The node's IAM role.</strong> Every Pod on the node would share it. The api, the worker, and anything else that lands there would all have the same permissions.</li>
+      <li><strong>A role per workload.</strong> The api gets a role that can read one secret. The worker gets a role that can also publish to one topic. Credentials are temporary and nobody handles them.</li>
+    </ul>
+    <p>The third is what <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">EKS Pod Identity</a> does. AWS presents it as the alternative to handing credentials to your containers or leaning on the instance's role.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>This is the <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">task role</a>, and it's a strong match. In ECS you put <code>taskRoleArn</code> in the task definition, the role trusts <code>ecs-tasks.amazonaws.com</code>, and the SDK in your container picks up temporary credentials from the ECS agent.</p>
+      <p>Here the role trusts <code>pods.eks.amazonaws.com</code>, and an agent on the node serves the credentials. The AWS docs make the comparison themselves: <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">on EKS the agent is the Pod Identity Agent, on ECS it's the <code>amazon-ecs-agent</code></a>. The difference is where the link is declared. It's a separate object in EKS that names a ServiceAccount, outside the Pod spec.</p>
+    </aside>
+
+    <h2 id="how">How Pod Identity works</h2>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>ServiceAccount</strong> A Kubernetes identity. Your chart creates <code>scores-api</code> and <code>scores-worker</code>, and each Pod names one.<span class="chain__owns">Kubernetes</span></li>
+        <li><strong>Association</strong> An EKS record: this cluster, this namespace, this ServiceAccount, that IAM role.<span class="chain__owns">EKS API</span></li>
+        <li><strong>Agent</strong> Runs on every node. It swaps the Pod's ServiceAccount token for temporary role credentials.<span class="chain__owns">built in to Auto Mode</span></li>
+        <li><strong>AWS SDK</strong> Finds the credentials through two environment variables, with no code from you.<span class="chain__owns">in your container</span></li>
+      </ol>
+      <figcaption class="figure__caption">The join is the ServiceAccount's name and namespace. Nothing checks that you spelled them right.</figcaption>
+    </figure>
+
+    <p>When EKS starts a new Pod whose ServiceAccount has an association, it <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">adds two environment variables and a token volume to the Pod</a>. The variables tell the SDK where to ask. In the test run they showed up in the api container like this, with the values cut short:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, values truncated</span>
+      </header>
+      <pre><code>AWS_CONTAINER_CREDENTIALS_FULL_URI=…/credentials
+AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE=…entity-token</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <p>The AWS SDKs <a href="https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html">look for those two variables as part of their normal credential search</a>. That's why the app code has a bare <code>new SecretsManagerClient({})</code> with no keys and no role name in it.</p>
+    <p>The timing matters. The docs describe the variables being added when a new Pod starts. So make the association before the Pods exist, or restart the Pods afterwards. On Auto Mode <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-agent-setup.html">the agent is already there</a>. On other clusters you'd install it as an add-on first.</p>
+
+    <h2 id="topic">Something for the worker to call</h2>
+    <p>Create <code>project/infra/modules/cluster/alerts.tf</code>. It's the SNS topic for final scores.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/alerts.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">resource "aws_sns_topic" "finals" {
+  name = "${local.name}-finals"
+}
+
+resource "aws_sns_topic_subscription" "email" {
+  count = var.alert_email == null ? 0 : 1
+
+  topic_arn = aws_sns_topic.finals.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}</code></pre>
+    </figure>
+
+    <p class="notice"><strong>How this was tested:</strong> in a later test run on 2026-12-24 an email address was set on staging. The subscription showed as <code>PendingConfirmation</code> until the link in the SNS email was clicked. After that, the worker's next run published a final score and the alert arrived in the inbox. Until you confirm, the address receives nothing.</p>
+
+    <h2 id="roles">One role per workload</h2>
+    <p>Create <code>project/infra/modules/cluster/pod-identity.tf</code>. Build it up in four pieces.</p>
+
+    <h3>Who may assume the roles</h3>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/pod-identity.tf</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl"># EKS Pod Identity: a Kubernetes ServiceAccount is mapped to an IAM role, and
+# Pods using that ServiceAccount get that role's credentials. Nothing else in
+# the cluster does.
+
+data "aws_iam_policy_document" "pod_identity_trust" {
+  statement {
+    actions = ["sts:AssumeRole", "sts:TagSession"]
+    principals {
+      type        = "Service"
+      identifiers = ["pods.eks.amazonaws.com"]
+    }
+  }
+}</code></pre>
+    </figure>
+
+    <p>This is the trust policy, the same idea as the one on an ECS task role. The principal is the EKS Pod Identity service, <code>pods.eks.amazonaws.com</code>. The two actions are <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html">the pair the AWS docs require</a>: <code>sts:AssumeRole</code> to take the role, and <code>sts:TagSession</code> so EKS can tag the session with the cluster, namespace, and ServiceAccount.</p>
+    <p>One trust policy serves every role in every cluster. The IRSA section comes back to this.</p>
+
+    <h3>What each workload may do</h3>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/pod-identity.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">locals {
+  db_secret_arn = aws_db_instance.this.master_user_secret[0].secret_arn
+
+  # What each workload may do in AWS. The api only reads the database password.
+  # The worker also publishes to one topic.
+  workloads = {
+    api    = { read_db_secret = true, publish_finals = false }
+    worker = { read_db_secret = true, publish_finals = true }
+  }
+}</code></pre>
+    </figure>
+
+    <p>The whole permission design is those two lines in <code>workloads</code>. Read them out loud: the api reads the database secret, the worker reads it and also publishes. Anyone reviewing this file can check the intent in five seconds.</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/pod-identity.tf (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">data "aws_iam_policy_document" "workload" {
+  for_each = local.workloads
+
+  statement {
+    sid       = "ReadDatabasePassword"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [local.db_secret_arn]
+  }
+
+  dynamic "statement" {
+    for_each = each.value.publish_finals ? [1] : []
+    content {
+      sid       = "PublishFinals"
+      actions   = ["sns:Publish"]
+      resources = [aws_sns_topic.finals.arn]
+    }
+  }
+}</code></pre>
+    </figure>
+
+    <p><code>for_each</code> makes one policy document per workload. Each one names a single action on a single resource: this secret, and for the worker, this topic. There are no wildcards. The <code>dynamic</code> block adds the publish statement only where <code>publish_finals</code> is true.</p>
+
+    <h3>The roles and the association</h3>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/pod-identity.tf (end)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">resource "aws_iam_role" "workload" {
+  for_each = local.workloads
+
+  name               = "${local.name}-${each.key}"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity_trust.json
+}
+
+resource "aws_iam_role_policy" "workload" {
+  for_each = local.workloads
+
+  name   = "app"
+  role   = aws_iam_role.workload[each.key].id
+  policy = data.aws_iam_policy_document.workload[each.key].json
+}
+
+resource "aws_eks_pod_identity_association" "workload" {
+  for_each = local.workloads
+
+  cluster_name    = module.eks.cluster_name
+  namespace       = var.app_namespace
+  service_account = "${var.release_name}-${each.key}"
+  role_arn        = aws_iam_role.workload[each.key].arn
+}</code></pre>
+    </figure>
+
+    <p>The first two resources are plain IAM: a role named <code>scores-staging-api</code> or <code>scores-staging-worker</code>, with its policy inline. The third is the join. Look hard at the <code>service_account</code> line.</p>
+
+    <hr class="divider">
+
+    <h2 id="names">The name has to match exactly</h2>
+    <p>Here's a mistake that really happened while this course was being built. The first draft of that resource bound the roles to ServiceAccounts named <code>api</code> and <code>worker</code>. It applied cleanly. It would have given the Pods no credentials at all.</p>
+    <p>The reason is in your chart. Every object is named after the Helm release.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/chart/score-tracker/templates/serviceaccounts.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- range (list "api" "worker") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "st.name" (dict "root" $ "part" .) }}
+  labels:
+    {{- include "st.labels" (dict "root" $ "part" .) | nindent 4 }}
+---
+{{- end }}</code></pre>
+    </figure>
+
+    <p>With a release called <code>scores</code>, the helper turns <code>api</code> into <code>scores-api</code>. The association said <code>api</code>. No ServiceAccount by that name would ever exist. And EKS doesn't object: the docs say you can <a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html">name a ServiceAccount that doesn't exist in the cluster</a>.</p>
+    <p>The fix is in the line you just wrote: <code>"${var.release_name}-${each.key}"</code>. The release name is a module variable. Terraform exposes it as an output, and in Lesson 7 the Makefile reads that output to name the Helm release. Both sides use one value, so they can't drift.</p>
+    <p>Try the mistake and the fix here before you meet either in a real cluster.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="pi-title" id="pi-sim">
+      <p class="tool-frame__title">
+        <span id="pi-title">Does the call succeed?</span>
+        <span class="tag">Simulation, modeled on the test run</span>
+      </p>
+      <p><strong>The associations name ServiceAccounts</strong></p>
+      <div class="btn-row" role="group" aria-label="Association names" data-group="assoc">
+        <button class="btn" type="button" data-value="fixed" aria-pressed="true">scores-api and scores-worker</button>
+        <button class="btn" type="button" data-value="draft" aria-pressed="false">api and worker (the first draft)</button>
+      </div>
+      <p><strong>The Pod runs as</strong></p>
+      <div class="btn-row" role="group" aria-label="Pod ServiceAccount" data-group="sa">
+        <button class="btn" type="button" data-value="scores-api" aria-pressed="true">scores-api</button>
+        <button class="btn" type="button" data-value="scores-worker" aria-pressed="false">scores-worker</button>
+        <button class="btn" type="button" data-value="default" aria-pressed="false">default</button>
+      </div>
+      <p><strong>It calls</strong></p>
+      <div class="btn-row" role="group" aria-label="AWS call" data-group="call">
+        <button class="btn" type="button" data-value="secret" aria-pressed="true">GetSecretValue on the database secret</button>
+        <button class="btn" type="button" data-value="publish" aria-pressed="false">Publish to the finals topic</button>
+      </div>
+      <div class="readout">
+        <span><strong id="pi-role">scores-staging-api</strong>IAM role the Pod gets</span>
+      </div>
+      <p class="verdict" id="pi-verdict" role="status" aria-live="polite"></p>
+      <p class="tool-frame__status" id="pi-detail"></p>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>There are three outcomes, and they look different in the logs: allowed, denied as a named role, or no identity at all. Lesson 7's lab has you produce the last two on the real cluster and tell them apart.</p>
+
+    <h2 id="irsa">IRSA, for the clusters you'll inherit</h2>
+    <p>Pod Identity is the newer of two mechanisms. The older one is <a href="https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html">IAM roles for service accounts</a>, known as IRSA, and plenty of clusters still run on it. The goal is the same. The wiring differs.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>Question</th><th>Pod Identity</th><th>IRSA</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="Question">Where is the link declared?</td>
+            <td data-label="Pod Identity">An association in the EKS API</td>
+            <td data-label="IRSA">An <a href="https://docs.aws.amazon.com/eks/latest/userguide/associate-service-account-role.html"><code>eks.amazonaws.com/role-arn</code> annotation</a> on the ServiceAccount</td>
+          </tr>
+          <tr>
+            <td data-label="Question">What does the role trust?</td>
+            <td data-label="Pod Identity">One service principal, <code>pods.eks.amazonaws.com</code></td>
+            <td data-label="IRSA">That cluster's OIDC provider, so the trust policy changes per cluster</td>
+          </tr>
+          <tr>
+            <td data-label="Question">One-time cluster setup</td>
+            <td data-label="Pod Identity">The agent (built in on Auto Mode)</td>
+            <td data-label="IRSA">An IAM OIDC provider for the cluster</td>
+          </tr>
+          <tr>
+            <td data-label="Question">How does the SDK get credentials?</td>
+            <td data-label="Pod Identity">From the agent on the node</td>
+            <td data-label="IRSA">It exchanges a token with STS using <code>AssumeRoleWithWebIdentity</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>AWS's own comparison ends with a recommendation: <a href="https://docs.aws.amazon.com/eks/latest/userguide/service-accounts.html">use EKS Pod Identities whenever possible</a>. If you see a <code>role-arn</code> annotation on a ServiceAccount at work, that's IRSA. It's the earlier way, not a mistake, and the trust policy on the role is where to look when it breaks.</p>
+
+    <h2 id="apply">Apply it</h2>
+    <p>Finish the outputs. In the module:</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/modules/cluster/outputs.tf (add)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">output "database_secret_arn" {
+  description = "Secrets Manager secret holding the database password."
+  value       = local.db_secret_arn
+}
+
+output "finals_topic_arn" {
+  description = "SNS topic the worker publishes final scores to."
+  value       = aws_sns_topic.finals.arn
+}</code></pre>
+    </figure>
+
+    <p>And in the staging folder:</p>
+
+    <figure class="code-block" data-lang="hcl">
+      <header class="code-block__header">
+        <span class="code-block__lang">hcl · project/infra/envs/staging/main.tf (add)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-hcl">output "database_host" {
+  value = module.cluster.database_host
+}
+
+output "database_secret_arn" {
+  value = module.cluster.database_secret_arn
+}
+
+output "finals_topic_arn" {
+  value = module.cluster.finals_topic_arn
+}</code></pre>
+    </figure>
+
+    <p>Both files now match the ones in <code>solutions/module-04-eks/infra/</code>. Plan, read it, apply.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">terraform -chdir=infra/envs/staging plan
+terraform -chdir=infra/envs/staging apply</code></pre>
+    </figure>
+
+    <p>The plan should add a topic, two roles, two inline policies, and two associations. This one is quick. With everything in place, the outputs are the complete set that the test run printed:</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>Outputs:
+
+app_namespace = "scores"
+cluster_name = "scores-staging"
+database_host = "scores-staging.abcdefghijkl.us-west-2.rds.amazonaws.com"
+database_secret_arn = "arn:aws:secretsmanager:us-west-2:111122223333:secret:rds!db-00000000-0000-0000-0000-000000000000-AbCdEf"
+finals_topic_arn = "arn:aws:sns:us-west-2:111122223333:scores-staging-finals"
+release_name = "scores"</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24. The account ID, database endpoint, and secret ID are placeholders.</p>
+    </figure>
+
+    <p>Check the join from the AWS side.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">aws eks list-pod-identity-associations --cluster-name scores-staging --region us-west-2 \
+  --query 'associations[].{namespace:namespace,serviceAccount:serviceAccount}'</code></pre>
+    </figure>
+
+    <p>Output wasn't captured for this check. You want two rows: namespace <code>scores</code> with <code>scores-api</code>, and namespace <code>scores</code> with <code>scores-worker</code>. Neither the namespace nor the ServiceAccounts exist in the cluster yet. That's fine, and it's the right order: the associations are waiting when the first Pod starts.</p>
+
+    <h2 id="proof">What least privilege looks like</h2>
+    <p>You can't test this until Pods exist, which is Lesson 7. Here's what the test run saw when the same <code>sns publish</code> was sent from two Pods, one under each ServiceAccount.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ kubectl -n scores run aws-scores-api ... (ServiceAccount scores-api) -- sns publish
+$ kubectl -n scores run aws-scores-worker ... (ServiceAccount scores-worker) -- sns publish
+--- logs aws-scores-api
+
+aws: [ERROR]: An error occurred (AuthorizationError) when calling the Publish operation: User: arn:aws:sts::111122223333:assumed-role/scores-staging-api/eks-scores-sta-aws-scores-00000000-0000-0000-0000-000000000000 is not authorized to perform: SNS:Publish on resource: arn:aws:sns:us-west-2:111122223333:scores-staging-finals because no identity-based policy allows the SNS:Publish action
+--- logs aws-scores-worker
+{
+    "MessageId": "00000000-0000-0000-0000-000000000000"
+}</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24. The account ID, session ID, and message ID are placeholders.</p>
+    </figure>
+
+    <p>Read the denied one closely, because the error message is a diagnosis.</p>
+    <ul>
+      <li><code>assumed-role/scores-staging-api</code>: the Pod did get an identity, and it's the api's role. Pod Identity is working.</li>
+      <li><code>is not authorized to perform: SNS:Publish</code>: that role isn't allowed this action.</li>
+      <li><code>no identity-based policy allows</code>: nothing was explicitly denied. No policy grants it. That's IAM's <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html">default deny</a>, and it's exactly what the <code>workloads</code> map asked for.</li>
+    </ul>
+    <p>The worker got a <code>MessageId</code>. Both Pods ran the same command on the same cluster and node. The only difference is the ServiceAccount.</p>
+
+    <h2 id="keep">Tear down now or keep it running</h2>
+    <ul>
+      <li><strong>Carrying on today?</strong> Keep it.</li>
+      <li><strong>Stopping?</strong> Run <code>make down ENV=staging</code> from <code>project/</code>.</li>
+    </ul>
+    <p>The roles, the topic, and the associations are destroyed with everything else and come back with the next apply. Their names are the same each time, because they're built from the environment name.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. What three things does a Pod Identity association tie to an IAM role?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>A node, a Pod name, and a container name.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>A cluster, a namespace, and a ServiceAccount name.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>An OIDC provider, an annotation, and a namespace.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Any Pod in that namespace using that ServiceAccount gets the role." data-wrong="Not quite. Look at the aws_eks_pod_identity_association resource. The OIDC provider and annotation belong to IRSA."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. The association names ServiceAccount <code>api</code>. The chart creates <code>scores-api</code>. What happens?</legend>
+        <label><input type="radio" name="q2" value="a"> <span><code>terraform apply</code> fails because the ServiceAccount doesn't exist.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The Pods start with the node's role as a fallback.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>Everything applies cleanly, and the Pods get no AWS credentials.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Nothing validates the name, so the failure only shows up when the app makes its first AWS call." data-wrong="Not quite. EKS accepts a ServiceAccount name that doesn't exist. Try the first-draft setting in the simulator."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>3. A Pod logs "is not authorized to perform: SNS:Publish ... because no identity-based policy allows" as <code>assumed-role/scores-staging-api</code>. What does that tell you?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Pod Identity works and the Pod has the api's role. That role's policy doesn't grant the action.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>The Pod has no AWS identity.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>The SNS topic doesn't exist.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. A named role in the error means identity is fine and the question is policy." data-wrong="Not quite. The error names a role, so there is an identity. Reread the three bullets under the denied output."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"How does a Pod in your cluster get permission to call an AWS service, and how is that different from an ECS task role?" Answer in under a minute, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>Pods get AWS access through a role per workload. Static keys and the node's role are the two things to avoid.</li>
+      <li>Pod Identity is a trust policy for <code>pods.eks.amazonaws.com</code>, a least-privilege role, and an association of cluster, namespace, and ServiceAccount.</li>
+      <li>The SDK finds credentials through two injected environment variables. The app has no keys in it.</li>
+      <li>The ServiceAccount name must match what the chart creates: <code>&lt;release&gt;-api</code> and <code>&lt;release&gt;-worker</code>. A wrong name fails silently.</li>
+      <li>IRSA does the same job with an OIDC provider and an annotation. AWS recommends Pod Identity where you can use it.</li>
+      <li>It's the ECS task role idea, with the link declared outside the Pod spec.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m4-l5" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (10)</summary>
+      <ul>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html">Learn how EKS Pod Identity grants pods access to AWS services</a>. Amazon Web Services, Amazon EKS User Guide. The problem it solves.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html">Understand how EKS Pod Identity works</a>. Amazon Web Services, Amazon EKS User Guide. Injected variables, the agent, and the ECS comparison.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-association.html">Assign an IAM role to a Kubernetes service account</a>. Amazon Web Services, Amazon EKS User Guide. The trust policy, and names that don't exist yet.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/pod-id-agent-setup.html">Set up the Amazon EKS Pod Identity Agent</a>. Amazon Web Services, Amazon EKS User Guide. Built in on Auto Mode.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/service-accounts.html">Granting Kubernetes workloads access to AWS using service accounts</a>. Amazon Web Services, Amazon EKS User Guide. Pod Identity compared with IRSA, and the recommendation.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html">IAM roles for service accounts</a>. Amazon Web Services, Amazon EKS User Guide. IRSA and the OIDC provider.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/associate-service-account-role.html">Assign IAM roles to Kubernetes service accounts</a>. Amazon Web Services, Amazon EKS User Guide. The IRSA annotation.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-iam-roles.html">Amazon ECS task IAM role</a>. Amazon Web Services, ECS Developer Guide. The task role and its trust policy.</li>
+        <li><a href="https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html">Container credential provider</a>. Amazon Web Services, AWS SDKs and Tools Reference Guide. How SDKs use the two variables.</li>
+        <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html">Policy evaluation logic</a>. Amazon Web Services, IAM User Guide. Default deny.</li>
+      </ul>
+      <p>Also linked:</p>
+      <ul>
+        <li><a href="https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html">Amazon SNS email subscription setup and management</a> (Amazon SNS Developer Guide).</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-04-eks/lesson-04-rds-secrets-manager.html">← RDS and Secrets Manager</a>
+      <a class="btn" href="../module-04-eks/lesson-06-gateway-load-balancer.html">A Gateway on a load balancer →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var state = { assoc: "fixed", sa: "scores-api", call: "secret" };
+  var roleEl = document.getElementById("pi-role");
+  var verdict = document.getElementById("pi-verdict");
+  var detail = document.getElementById("pi-detail");
+
+  function roleFor() {
+    if (state.assoc === "draft" || state.sa === "default") return null;
+    return state.sa === "scores-api" ? "api" : "worker";
+  }
+
+  function render() {
+    var role = roleFor();
+    roleEl.textContent = role ? "scores-staging-" + role : "none";
+    if (!role) {
+      verdict.setAttribute("data-state", "bad");
+      verdict.textContent = "✕ Fails. The Pod has no AWS identity at all.";
+      detail.textContent = state.assoc === "draft"
+        ? "No association names " + state.sa + ", so nothing was injected into the Pod. The roles exist and are correct, and nobody can use them."
+        : "The default ServiceAccount has no association. In the test run a worker started this way stopped with the message: Region is missing.";
+    } else if (state.call === "publish" && role === "api") {
+      verdict.setAttribute("data-state", "bad");
+      verdict.textContent = "✕ Denied. The Pod is scores-staging-api, and that role may not publish.";
+      detail.textContent = "The error is an AuthorizationError that names the role. Identity works. The policy doesn't grant the action, which is the design.";
+    } else {
+      verdict.setAttribute("data-state", "ok");
+      verdict.textContent = "✓ Allowed. scores-staging-" + role + " has a policy statement for this exact resource.";
+      detail.textContent = state.call === "secret"
+        ? "Both workloads may read the database secret. They need it to connect."
+        : "Only the worker may publish, and only to this one topic.";
+    }
+  }
+
+  document.querySelectorAll("#pi-sim [data-group]").forEach(function (group) {
+    var name = group.getAttribute("data-group");
+    var btns = group.querySelectorAll("button");
+    btns.forEach(function (b) {
+      b.addEventListener("click", function () {
+        state[name] = b.getAttribute("data-value");
+        btns.forEach(function (o) { o.setAttribute("aria-pressed", o === b ? "true" : "false"); });
+        render();
+      });
+    });
+  });
+  render();
+
+  /* One button per choice; the matching panel is shown and the rest hidden. */
+  document.querySelectorAll("[data-pick]").forEach(function (root) {
+    var btns = root.querySelectorAll("button[data-key]");
+    var panels = root.querySelectorAll("[data-panel]");
+    function show(key) {
+      btns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-key") === key ? "true" : "false"); });
+      panels.forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== key; });
+    }
+    btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-key")); }); });
+    show(btns[0].getAttribute("data-key"));
+  });
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

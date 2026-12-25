@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Gateway on a load balancer · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 4 · EKS with Terraform</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 6</span>
+</nav>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 4 · Lesson 6</span>
+      <span class="tag">35 min</span>
+      <span class="tag tag--paid">$ Costs money in AWS</span>
+    </div>
+    <h1>A Gateway on a load balancer</h1>
+    <p>On kind, a Gateway got an address on Docker's network. On EKS the same Gateway becomes an Application Load Balancer with a public name. You'll turn the Gateway API on, write the one cluster-wide object that makes it public, and finish <code>make up</code>.</p>
+  </header>
+
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">$ This lesson costs money</span>
+      <p><strong>Creates:</strong> nothing new that bills by the hour. It changes one cluster setting and adds two cluster-wide Kubernetes objects. The load balancer itself appears in Lesson 7, when the chart's Gateway is created, and bills by the hour from then.</p>
+      <p><strong>Costs:</strong> about $0.30 an hour, or $7 a day, for one full environment at us-west-2 list prices on 2026-12-24. That figure includes the one <code>c6a.large</code> node seen in the test run. It rises with more nodes.</p>
+      <p><strong>To stop paying:</strong> <code>make down ENV=staging</code>. The last step of this lesson walks you through it.</p>
+    </aside>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>All the Terraform is written: network, cluster, database, roles. Your kubeconfig for staging works. If you tore staging down, don't rebuild by hand this time. This lesson ends with <code>make up ENV=staging</code>, which builds the whole environment.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Explain what GatewayClass, Gateway, and HTTPRoute each become on EKS Auto Mode.</li>
+      <li>Turn the Gateway API on for a cluster, and say why that step is a script and not Terraform.</li>
+      <li>Write a GatewayClass that produces an internet-facing Application Load Balancer.</li>
+      <li>Bring up a full environment with one command.</li>
+      <li>Describe Ingress and the AWS Load Balancer Controller well enough to work on a cluster that uses them.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#same">The same two objects as on kind</a></li>
+        <li><a href="#enable">Turn the Gateway API on</a></li>
+        <li><a href="#class">The GatewayClass</a></li>
+        <li><a href="#up">Finish make up</a></li>
+        <li><a href="#public">Plain HTTP, and public</a></li>
+        <li><a href="#ingress">Ingress, for the clusters you'll inherit</a></li>
+        <li><a href="#keep">Tear down now or keep it running</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="same">The same two objects as on kind</h2>
+    <p>Open the Gateway template you wrote in Module 3. Nothing in it is about AWS.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/chart/score-tracker/templates/gateway.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">{{- if .Values.gateway.enabled }}
+{{- $name := include "st.name" (dict "root" . "part" "gateway") -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "gateway") | nindent 4 }}
+spec:
+  gatewayClassName: {{ .Values.gateway.className }}
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/chart/score-tracker/templates/gateway.yaml (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "st.name" (dict "root" . "part" "api") }}
+  labels:
+    {{- include "st.labels" (dict "root" . "part" "gateway") | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ $name }}
+  rules:
+    - backendRefs:
+        - name: {{ include "st.name" (dict "root" . "part" "api") }}
+          port: 80
+{{- end }}</code></pre>
+    </figure>
+
+    <p>On kind, <code>gateway.className</code> was <code>cloud-provider-kind</code>. On EKS it will be <code>eks-auto-alb</code>. That one value is the whole change to the chart. That's the Gateway API's design. The app describes routing, and <a href="https://gateway-api.sigs.k8s.io/reference/api-types/gatewayclass/">the class decides which controller builds it</a>.</p>
+    <p>Pick an object to see what stands behind it in each place.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="gw-title" data-pick>
+      <p class="tool-frame__title">
+        <span id="gw-title">One request path, two clusters</span>
+        <span class="tag">Select an object</span>
+      </p>
+      <div class="btn-row" role="group" aria-label="Objects on the request path">
+        <button class="btn" type="button" data-key="class">GatewayClass</button>
+        <button class="btn" type="button" data-key="gateway">Gateway</button>
+        <button class="btn" type="button" data-key="route">HTTPRoute</button>
+        <button class="btn" type="button" data-key="service">Service</button>
+        <button class="btn" type="button" data-key="pods">Pods</button>
+      </div>
+      <div aria-live="polite">
+        <div class="card" data-panel="class">
+          <p><strong>On kind:</strong> <code>cloud-provider-kind</code>, installed for you by the program of the same name.</p>
+          <p><strong>On EKS:</strong> <code>eks-auto-alb</code>, which you write in this lesson. Its controller is <code>eks.amazonaws.com/gateway-alb</code>, run by AWS.</p>
+          <p><strong>Who owns it:</strong> whoever runs the cluster. It's cluster-wide and written once.</p>
+        </div>
+        <div class="card" data-panel="gateway">
+          <p><strong>On kind:</strong> an address on Docker's network, such as 172.19.0.3, served from your Mac.</p>
+          <p><strong>On EKS:</strong> an Application Load Balancer in the public subnets, with an AWS DNS name. The listener on port 80 in the Gateway is the listener on the load balancer.</p>
+          <p><strong>Who owns it:</strong> the chart. It's created and deleted with the Helm release.</p>
+        </div>
+        <div class="card" data-panel="route">
+          <p><strong>On kind:</strong> routing rules in the local gateway.</p>
+          <p><strong>On EKS:</strong> rules on the load balancer that send matching requests on to the Service's Pods.</p>
+          <p><strong>Who owns it:</strong> the chart. This is the part an application developer changes.</p>
+        </div>
+        <div class="card" data-panel="service">
+          <p><strong>On kind:</strong> <code>scores-api</code>, a ClusterIP Service on port 80.</p>
+          <p><strong>On EKS:</strong> exactly the same object. The route's <code>backendRefs</code> names it, and that's how AWS learns which Pods to send traffic to.</p>
+          <p><strong>Who owns it:</strong> the chart.</p>
+        </div>
+        <div class="card" data-panel="pods">
+          <p><strong>On kind:</strong> two api Pods on the one kind node.</p>
+          <p><strong>On EKS:</strong> two api Pods on a node that Auto Mode starts for them. The readiness probe from Module 1 still decides whether a Pod gets traffic.</p>
+          <p><strong>Who owns it:</strong> the Deployment, as always.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>AWS describes the same split of responsibilities: <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">platform teams manage the GatewayClass, cluster operators the Gateway, and application developers the routes</a>.</p>
+
+    <aside class="callout callout--ecs">
+      <span class="callout__label">In ECS terms</span>
+      <p>The result is the one you know: an Application Load Balancer, a listener, a target group, and containers registered as targets, like an <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html">ECS service behind a load balancer</a>.</p>
+      <p>How it gets made is different. For ECS you declare the load balancer in CDK and attach the service to it. Here a controller inside the cluster creates the load balancer because a Gateway object exists. Terraform never hears about it. Remember that for teardown in Lesson 7.</p>
+    </aside>
+
+    <h2 id="enable">Turn the Gateway API on</h2>
+    <p>On kind, <code>cloud-provider-kind</code> installed the Gateway API's resource types for you. On EKS Auto Mode you don't install a controller either, but you do have to switch the feature on. AWS documents it as <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">the <code>gatewayApi.crds.managed</code> field in the cluster's network configuration</a>. Setting it to true means AWS installs the Gateway API CRDs and keeps them up to date.</p>
+    <p>The Terraform EKS module used in this course can't set that field yet. So the course does it with a small script that runs after <code>terraform apply</code>. Create <code>project/scripts/enable-gateway-api.sh</code>.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · project/scripts/enable-gateway-api.sh</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">#!/usr/bin/env bash
+# Turns on the Gateway API for an EKS Auto Mode cluster, with AWS managing the
+# CRDs. The Terraform EKS module can't set this yet, so it runs after apply.
+# Safe to run again: it does nothing if the setting is already on.
+set -euo pipefail
+
+cluster="$1"
+region="$2"
+
+current=$(aws eks describe-cluster --name "$cluster" --region "$region" \
+  --query 'cluster.kubernetesNetworkConfig.elasticLoadBalancing.gatewayApi.crds.managed' --output text)
+
+if [ "$current" != "True" ]; then
+  aws eks update-cluster-config --name "$cluster" --region "$region" \
+    --kubernetes-network-config '{"elasticLoadBalancing":{"enabled":true,"gatewayApi":{"crds":{"managed":true}}}}' \
+    --query 'update.status' --output text
+  aws eks wait cluster-active --name "$cluster" --region "$region"
+fi</code></pre>
+    </figure>
+
+    <ul>
+      <li>It <strong>reads the setting first</strong> and only changes it if it's off. Running the script twice does nothing the second time, which is what lets it live inside <code>make up</code>.</li>
+      <li><code>update-cluster-config</code> starts a cluster update. <code>aws eks wait cluster-active</code> blocks until the cluster has finished applying it.</li>
+    </ul>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · project/scripts/enable-gateway-api.sh (continued)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">echo "Waiting for the Gateway API CRDs..."
+for _ in $(seq 60); do
+  if kubectl get crd gateways.gateway.networking.k8s.io loadbalancerconfigurations.gateway.k8s.aws &gt;/dev/null 2&gt;&amp;1; then
+    kubectl wait --for=condition=Established --timeout=120s \
+      crd/gateways.gateway.networking.k8s.io crd/loadbalancerconfigurations.gateway.k8s.aws
+    exit 0
+  fi
+  sleep 10
+done
+echo "Gateway API CRDs did not appear within 10 minutes" &gt;&amp;2
+exit 1</code></pre>
+    </figure>
+
+    <p>The second half waits for two CRDs to exist and be established: the standard <code>Gateway</code> type, and AWS's <code>LoadBalancerConfiguration</code> type. Until they do, <code>kubectl apply</code> of a GatewayClass would fail with an unknown kind. Make the script executable.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">chmod +x scripts/enable-gateway-api.sh</code></pre>
+    </figure>
+
+    <h3>Is a script outside Terraform a problem?</h3>
+    <p>It's a trade-off, so name it. A setting changed outside Terraform is the classic cause of drift: the next plan wants to change it back. The test run checked for that after the script had run.</p>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>$ terraform plan (drift check after enabling the Gateway API outside Terraform)
+No changes. Your infrastructure matches the configuration.</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <p>No drift, because the module doesn't manage that field at all. The cost is that one cluster setting isn't recorded in state, and a comment at the top of the script says why. When the module learns to set it, the script should go.</p>
+
+    <h2 id="class">The GatewayClass</h2>
+    <p>Create <code>project/cluster-setup/gateway-class.yaml</code>. This folder is for objects that exist once per cluster and belong to whoever runs the platform. The chart doesn't own them. It refers to the class by name.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/cluster-setup/gateway-class.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml"># Cluster-wide, applied once per cluster by whoever runs the platform.
+# The chart's Gateway refers to this class by name.
+apiVersion: gateway.k8s.aws/v1
+kind: LoadBalancerConfiguration
+metadata:
+  name: public-alb
+  namespace: kube-system
+spec:
+  # Load balancers are internal unless you say otherwise.
+  scheme: internet-facing
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: eks-auto-alb
+spec:
+  controllerName: eks.amazonaws.com/gateway-alb
+  parametersRef:
+    group: gateway.k8s.aws
+    kind: LoadBalancerConfiguration
+    name: public-alb
+    namespace: kube-system</code></pre>
+    </figure>
+
+    <p>Read it from the bottom up.</p>
+    <ul>
+      <li>The <strong>GatewayClass</strong> is named <code>eks-auto-alb</code>. <code>controllerName</code> picks AWS's built-in controller for Application Load Balancers. There's a second one, <code>eks.amazonaws.com/gateway-nlb</code>, for Network Load Balancers.</li>
+      <li><a href="https://gateway-api.sigs.k8s.io/reference/api-types/gatewayclass/"><code>parametersRef</code></a> is the Gateway API's standard hook for provider-specific settings. It points at the object above.</li>
+      <li>The <strong>LoadBalancerConfiguration</strong> is an AWS type. It holds load balancer properties for every Gateway of this class. Here it sets one: <code>scheme: internet-facing</code>.</li>
+    </ul>
+    <p>If you get stuck, the tested copies are in <code>solutions/module-04-eks/scripts/</code> and <code>solutions/module-04-eks/cluster-setup/</code>.</p>
+    <p>That one line is what made the load balancer public in the test run. Public load balancers go in the subnets tagged <code>kubernetes.io/role/elb</code>, which you tagged in Lesson 2.</p>
+    <p>A real platform would likely have two classes, one internal and one public, so that an app has to ask for exposure to the internet by name.</p>
+
+    <h2 id="up">Finish make up</h2>
+    <p>Add the <code>up</code> target to <code>project/Makefile</code>, after the <code>backend.hcl</code> rule. With this the Makefile has every target except <code>deploy</code>.</p>
+
+    <figure class="code-block" data-lang="makefile">
+      <header class="code-block__header">
+        <span class="code-block__lang">makefile · project/Makefile (add)</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-makefile">up: $(ENV_DIR)/backend.hcl
+	$(TF_ENV) init -input=false -backend-config=backend.hcl
+	$(TF_ENV) apply -input=false -auto-approve -var region=$(REGION)
+	$(MAKE) kubeconfig
+	scripts/enable-gateway-api.sh "$$($(TF_ENV) output -raw cluster_name)" $(REGION)
+	kubectl apply -f $(SETUP)/
+	kubectl wait --for=condition=Accepted --timeout=300s gatewayclass/eks-auto-alb</code></pre>
+    </figure>
+
+    <p>Six steps, in an order that matters:</p>
+    <ol>
+      <li><code>init</code> against the S3 backend. The prerequisite on the first line writes <code>backend.hcl</code> if it's missing.</li>
+      <li><code>apply</code> everything in the module.</li>
+      <li>Write this environment's kubeconfig.</li>
+      <li>Turn the Gateway API on and wait for its CRDs.</li>
+      <li>Apply everything in <code>cluster-setup/</code>.</li>
+      <li>Wait until the controller has <a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/">accepted</a> the GatewayClass.</li>
+    </ol>
+    <p>Run it. If staging is already up, the apply finds nothing to change and the rest takes a few minutes. From nothing, the test run took 14 minutes 59 seconds for all of it.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">make up ENV=staging</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, the part after terraform apply</span>
+      </header>
+      <pre><code>scripts/enable-gateway-api.sh "$(terraform -chdir=infra/envs/staging output -raw cluster_name)" us-west-2
+InProgress
+Waiting for the Gateway API CRDs...
+customresourcedefinition.apiextensions.k8s.io/gateways.gateway.networking.k8s.io condition met
+customresourcedefinition.apiextensions.k8s.io/loadbalancerconfigurations.gateway.k8s.aws condition met
+kubectl apply -f cluster-setup/
+loadbalancerconfiguration.gateway.k8s.aws/public-alb created
+gatewayclass.gateway.networking.k8s.io/eks-auto-alb created
+kubectl wait --for=condition=Accepted --timeout=300s gatewayclass/eks-auto-alb
+gatewayclass.gateway.networking.k8s.io/eks-auto-alb condition met</code></pre>
+      <p class="code-block__note">From the test run on 2026-12-24.</p>
+    </figure>
+
+    <p><code>InProgress</code> is the status of the cluster update the script started. The two <code>condition met</code> lines are the CRDs. The last line says the controller has accepted your class. Look at it yourself.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from project/</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">export KUBECONFIG=$PWD/.generated/staging.kubeconfig
+kubectl get gatewayclass
+kubectl -n kube-system get loadbalancerconfiguration</code></pre>
+    </figure>
+
+    <p>Output wasn't captured for these two. You want <code>eks-auto-alb</code> with <code>ACCEPTED</code> true, and <code>public-alb</code>. There's still no load balancer in your account. A class is a template. Nothing is built until a Gateway uses it.</p>
+
+    <aside class="callout callout--success">
+      <span class="callout__label">✓ One command, from now on</span>
+      <p><code>make up ENV=staging</code> builds the environment from nothing, and it's safe to run again. <code>make down ENV=staging</code> removes it. Those two are the whole lifecycle, and they're what you'd hand to a teammate.</p>
+    </aside>
+
+    <h2 id="public">Plain HTTP, and public</h2>
+    <p>Be clear about what you're about to publish. The Gateway has one listener: HTTP on port 80. The class makes it internet-facing. So in Lesson 7, anyone who has the load balancer's address can load the page, unencrypted.</p>
+    <p>For a page of public hockey scores with no login and no personal data, in an environment you destroy the same day, that's acceptable. For a real service it isn't. A real service adds two things, which this course explains and doesn't build:</p>
+    <ul>
+      <li><strong>A TLS certificate.</strong> <a href="https://docs.aws.amazon.com/acm/latest/userguide/acm-overview.html">AWS Certificate Manager</a> issues and renews it, and the Gateway gets an HTTPS listener that uses it. The Gateway API has a <a href="https://gateway-api.sigs.k8s.io/guides/user-guides/tls/">TLS guide</a> for the listener side.</li>
+      <li><strong>A DNS name.</strong> A record in Route 53 that <a href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-to-elb-load-balancer.html">points your domain at the load balancer</a>, so users never see the generated address.</li>
+    </ul>
+    <p>Both need a domain you own, which is why they're out of scope here.</p>
+
+    <hr class="divider">
+
+    <h2 id="ingress">Ingress, for the clusters you'll inherit</h2>
+    <p>Most EKS clusters in production today don't use the Gateway API for this. They use the older Ingress API with the AWS Load Balancer Controller. You should be able to read that setup.</p>
+    <p><strong>Ingress</strong> is the earlier Kubernetes object for HTTP routing into a cluster. It still works and isn't going away, but the Kubernetes docs say <a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">the Ingress API is frozen and recommend Gateway instead</a>. One Ingress object mixes what Gateway splits in two: the listener and the routes.</p>
+    <p>The <strong>AWS Load Balancer Controller</strong> is what turns those objects into AWS resources on a cluster without Auto Mode. It <a href="https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html">creates an Application Load Balancer for an Ingress and a Network Load Balancer for a Service of type LoadBalancer</a>. The team installs it with Helm, gives it an IAM role, and upgrades it.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead>
+          <tr><th>You'll see</th><th>It means</th><th>Its match in this course</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="You'll see"><code>kind: Ingress</code> with <code>ingressClassName: alb</code></td>
+            <td data-label="It means">Routing rules and the load balancer request, in one object</td>
+            <td data-label="Its match in this course">Gateway plus HTTPRoute</td>
+          </tr>
+          <tr>
+            <td data-label="You'll see"><a href="https://docs.aws.amazon.com/eks/latest/userguide/alb-ingress.html"><code>alb.ingress.kubernetes.io/scheme: internet-facing</code></a></td>
+            <td data-label="It means">Settings carried as annotations on the Ingress</td>
+            <td data-label="Its match in this course"><code>LoadBalancerConfiguration</code></td>
+          </tr>
+          <tr>
+            <td data-label="You'll see">An <code>aws-load-balancer-controller</code> Deployment in <code>kube-system</code></td>
+            <td data-label="It means">The controller, run by the team</td>
+            <td data-label="Its match in this course">Built in to Auto Mode</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Auto Mode supports Ingress too, through an <a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-alb.html">IngressClass</a>. The debugging instinct is the same either way: the load balancer is created by a controller from objects in the cluster, so when it's missing you read the object's status and events before you open the EC2 console.</p>
+
+    <h2 id="keep">Tear down now or keep it running</h2>
+    <ul>
+      <li><strong>Carrying on to Lesson 7 today?</strong> Keep it. The deploy is next.</li>
+      <li><strong>Stopping?</strong> Run <code>make down ENV=staging</code> from <code>project/</code>. Tomorrow starts with <code>make up ENV=staging</code>.</li>
+    </ul>
+    <p><code>down</code> deletes the two <code>cluster-setup</code> objects before it destroys the cluster. The Gateway API setting goes away with the cluster, and the script turns it on again for the next one.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="a">
+        <legend>1. What had to change in the chart to move its Gateway from kind to EKS?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>One value: <code>gateway.className</code>.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>The Gateway had to be rewritten as an Ingress.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>AWS annotations had to be added to the HTTPRoute.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The class picks the controller. The Gateway and the route stay portable." data-wrong="Not quite. Look at the Gateway template again. Is anything in it about AWS?"></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>2. You applied the GatewayClass and the LoadBalancerConfiguration. How many load balancers exist in the account?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>One, created by the GatewayClass.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>One per public subnet.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>None. A load balancer is created when a Gateway uses the class.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. The class is a template. The Gateway is the request." data-wrong="Not quite. Look at the Gateway card in the tool above. Which object becomes the load balancer?"></p>
+      </fieldset>
+
+      <fieldset data-answer="b">
+        <legend>3. Why is enabling the Gateway API a script that runs after <code>terraform apply</code>?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Terraform can't call the EKS API.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>The EKS module can't set that field yet. The script is safe to rerun, and a plan afterwards showed no drift.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Scripts are more reliable than Terraform for cluster settings.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. It's a stopgap with a stated reason, and it should go when the module supports the field." data-wrong="Not quite. Terraform created the whole cluster through the EKS API. Reread the section on whether the script is a problem."></p>
+      </fieldset>
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"How does traffic from the internet reach a Pod in your cluster? Name every object on the way." Answer in under a minute, without notes. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>The chart's Gateway and HTTPRoute are the same on kind and EKS. Only <code>gateway.className</code> changes.</li>
+      <li>On Auto Mode you enable the Gateway API with a cluster setting and AWS manages the CRDs. No controller to install.</li>
+      <li>A GatewayClass with controller <code>eks.amazonaws.com/gateway-alb</code>, plus a LoadBalancerConfiguration with <code>scheme: internet-facing</code>, gives a public Application Load Balancer per Gateway.</li>
+      <li>Internet to Pod: load balancer (Gateway), routing rule (HTTPRoute), Service, ready Pods.</li>
+      <li>The page is plain HTTP and public. A real service adds an ACM certificate and a DNS name.</li>
+      <li>Older clusters do this with Ingress, annotations, and the AWS Load Balancer Controller.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m4-l6" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (9)</summary>
+      <ul>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-gateway-api.html">Configure the Kubernetes Gateway API in EKS Auto Mode</a>. Amazon Web Services, Amazon EKS User Guide. Enabling the feature, the two controllers, the AWS resource types, and who manages what.</li>
+        <li><a href="https://gateway-api.sigs.k8s.io/reference/api-types/gatewayclass/">GatewayClass</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. <code>controllerName</code> and <code>parametersRef</code>.</li>
+        <li><a href="https://gateway-api.sigs.k8s.io/reference/api-types/gateway/">Gateway</a> and <a href="https://gateway-api.sigs.k8s.io/reference/api-types/httproute/">HTTPRoute</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io.</li>
+        <li><a href="https://gateway-api.sigs.k8s.io/guides/user-guides/tls/">TLS Configuration</a>. Kubernetes SIG Network, gateway-api.sigs.k8s.io. TLS on Gateway listeners.</li>
+        <li><a href="https://kubernetes.io/docs/concepts/services-networking/ingress/">Ingress</a>. The Kubernetes Authors, kubernetes.io. The Ingress API is frozen, and Gateway is recommended.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html">Route internet traffic with AWS Load Balancer Controller</a>. Amazon Web Services, Amazon EKS User Guide. What the controller creates for an Ingress and for a Service.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/alb-ingress.html">Route application and HTTP traffic with Application Load Balancers</a>. Amazon Web Services, Amazon EKS User Guide. The scheme annotation.</li>
+        <li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html">Use load balancing to distribute Amazon ECS service traffic</a>. Amazon Web Services, ECS Developer Guide.</li>
+        <li><a href="https://docs.aws.amazon.com/acm/latest/userguide/acm-overview.html">What is AWS Certificate Manager?</a>. Amazon Web Services, ACM User Guide.</li>
+      </ul>
+      <p>Also linked:</p>
+      <ul>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/auto-configure-alb.html">Create an IngressClass to configure an Application Load Balancer</a> (Amazon EKS User Guide).</li>
+        <li><a href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-to-elb-load-balancer.html">Routing traffic to an ELB load balancer</a> (Amazon Route 53 Developer Guide).</li>
+        <li><a href="https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/">kubectl wait</a> (kubernetes.io).</li>
+      </ul>
+      <p>Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-04-eks/lesson-05-pod-identity.html">← Pod Identity: AWS access for a Pod</a>
+      <a class="btn" href="../module-04-eks/lesson-07-deploy-break-and-fix.html">Deploy the chart, and break and fix →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-makefile.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  /* One button per choice; the matching panel is shown and the rest hidden. */
+  document.querySelectorAll("[data-pick]").forEach(function (root) {
+    var btns = root.querySelectorAll("button[data-key]");
+    var panels = root.querySelectorAll("[data-panel]");
+    function show(key) {
+      btns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-key") === key ? "true" : "false"); });
+      panels.forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== key; });
+    }
+    btns.forEach(function (b) { b.addEventListener("click", function () { show(b.getAttribute("data-key")); }); });
+    show(btns[0].getAttribute("data-key"));
+  });
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "✓ " : "✕ ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>

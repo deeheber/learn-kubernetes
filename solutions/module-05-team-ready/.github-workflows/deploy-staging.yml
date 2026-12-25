@@ -1,0 +1,126 @@
+# Reference copy. In your own repository this file lives at
+# .github/workflows/deploy-staging.yml.
+#
+# Needs a GitHub environment named "staging" with:
+#   variable  CLUSTER_NAME          terraform output -raw cluster_name
+#   secret    AWS_ROLE_ARN          terraform output -raw github_deploy_role_arn
+#   secret    DATABASE_HOST         terraform output -raw database_host
+#   secret    DATABASE_SECRET_ARN   terraform output -raw database_secret_arn
+#   secret    FINALS_TOPIC_ARN      terraform output -raw finals_topic_arn
+# None of these is a password. They are secrets so the account id stays out of
+# a public repository's logs.
+name: deploy-staging
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - project/services/**
+      - project/chart/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. A second push waits for the first to finish.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-west-2
+  CHART: project/chart/score-tracker
+  SERVICES: project/services
+  NAMESPACE: scores
+  RELEASE: scores
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # The role's trust policy only accepts tokens from this environment.
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Trade the GitHub token for short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Tags are immutable, so the commit SHA is the tag. If this commit was
+      # already pushed, the build is skipped and the existing digest is used.
+      - name: Build and push both images
+        id: images
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          for svc in api worker; do
+            repo="score-$svc"
+            digest="$(aws ecr describe-images --repository-name "$repo" \
+              --image-ids imageTag="$GITHUB_SHA" \
+              --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)"
+            if [ -z "$digest" ]; then
+              docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
+                --tag "$REGISTRY/$repo:$GITHUB_SHA" \
+                --metadata-file "$RUNNER_TEMP/image-$svc.json" --push "$SERVICES/$svc"
+              digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/image-$svc.json")"
+            fi
+            echo "$svc=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Point kubectl and Helm at the cluster
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "${{ vars.CLUSTER_NAME }}"
+
+      - name: Write this environment's values
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          API_DIGEST: ${{ steps.images.outputs.api }}
+          WORKER_DIGEST: ${{ steps.images.outputs.worker }}
+          DATABASE_HOST: ${{ secrets.DATABASE_HOST }}
+          DATABASE_SECRET_ARN: ${{ secrets.DATABASE_SECRET_ARN }}
+          FINALS_TOPIC_ARN: ${{ secrets.FINALS_TOPIC_ARN }}
+        run: |
+          cat > "$RUNNER_TEMP/values.yaml" <<VALUES
+          image:
+            api:
+              repository: $REGISTRY/score-api
+              digest: $API_DIGEST
+            worker:
+              repository: $REGISTRY/score-worker
+              digest: $WORKER_DIGEST
+          database:
+            mode: external
+            external:
+              host: $DATABASE_HOST
+              secretArn: $DATABASE_SECRET_ARN
+          notify:
+            mode: sns
+            snsTopicArn: $FINALS_TOPIC_ARN
+          gateway:
+            className: eks-auto-alb
+          VALUES
+
+      # The namespace and the feed Secret already exist. An admin made them in
+      # Module 4, and this role isn't allowed to create a namespace.
+      - name: Deploy the chart
+        run: >
+          helm upgrade --install "$RELEASE" "$CHART"
+          --namespace "$NAMESPACE"
+          --values "$RUNNER_TEMP/values.yaml"
+          --wait --timeout 10m

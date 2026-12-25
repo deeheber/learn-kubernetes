@@ -1,0 +1,51 @@
+{{- $jobs := dict "scores" .Values.worker.scoresSchedule "standings" .Values.worker.standingsSchedule -}}
+{{- range $job, $schedule := $jobs }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "st.name" (dict "root" $ "part" $job) }}
+  labels:
+    {{- include "st.labels" (dict "root" $ "part" "worker") | nindent 4 }}
+spec:
+  schedule: {{ $schedule | quote }}
+  timeZone: {{ $.Values.worker.timeZone }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            {{- include "st.selector" (dict "root" $ "part" "worker") | nindent 12 }}
+        spec:
+          serviceAccountName: {{ include "st.name" (dict "root" $ "part" "worker") }}
+          restartPolicy: Never
+          securityContext:
+            {{- include "st.podSecurity" $ | nindent 12 }}
+          containers:
+            - name: worker
+              image: {{ include "st.image" (dict "root" $ "image" $.Values.image.worker) }}
+              envFrom:
+                - configMapRef:
+                    name: {{ include "st.name" (dict "root" $ "part" "common") }}
+                - configMapRef:
+                    name: {{ include "st.name" (dict "root" $ "part" "league") }}
+              env:
+                - name: JOB
+                  value: {{ $job }}
+                - name: FEED_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $.Values.league.feed.existingSecret }}
+                      key: key
+                {{- include "st.dbCredentialEnv" $ | nindent 16 }}
+              resources:
+                {{- toYaml $.Values.worker.resources | nindent 16 }}
+              securityContext:
+                {{- include "st.containerSecurity" $ | nindent 16 }}
+---
+{{- end }}

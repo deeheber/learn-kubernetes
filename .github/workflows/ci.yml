@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CHART: solutions/module-03-helm/chart/score-tracker
+  SERVICES: project/services
+
+jobs:
+  services:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [api, worker]
+    defaults:
+      run:
+        working-directory: project/services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - run: helm lint "$CHART"
+      - name: Render with the in-cluster database
+        run: helm template scores "$CHART" > /dev/null
+      - name: Render with an external database and SNS
+        run: >
+          helm template scores "$CHART"
+          --set database.mode=external
+          --set database.external.host=db.example.internal
+          --set database.external.secretArn=arn:aws:secretsmanager:us-west-2:000000000000:secret:example
+          --set notify.mode=sns
+          --set notify.snsTopicArn=arn:aws:sns:us-west-2:000000000000:example
+          > /dev/null
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - run: terraform fmt -check -recursive solutions
+      - name: Validate each root module
+        run: |
+          for dir in solutions/module-04-eks/infra/bootstrap solutions/module-04-eks/infra/envs/staging solutions/module-04-eks/infra/envs/prod; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done
+
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: kind
+      - run: scripts/smoke-test.sh "$CHART" "$SERVICES"

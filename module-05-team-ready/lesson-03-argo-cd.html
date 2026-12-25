@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argo CD, and promotion by pull request · Learn Kubernetes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/theme.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the lesson</a>
+
+<nav class="site-nav" aria-label="Breadcrumb">
+  <a href="../index.html">Dashboard</a>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span>Module 5 · Team-ready</span>
+  <span class="nav-sep" aria-hidden="true">›</span>
+  <span class="nav-current" aria-current="page">Lesson 3</span>
+</nav>
+
+<p class="notice"><strong>Read this first:</strong> The steps on this page were written from the official docs and checked for syntax, but not yet run end to end. The course repo isn't on GitHub yet, so Argo CD has never pulled from it. What was run: Argo CD 3.6.7 was installed on kind, and each step below was done against a small Git server inside the cluster standing in for GitHub, with the app in a namespace named <code>team-a</code>. The output shown is from that run.</p>
+
+<main id="main" class="lesson">
+  <header class="lesson__hero">
+    <div class="tag-row">
+      <span class="tag">Module 5 · Lesson 3</span>
+      <span class="tag">40 min</span>
+      <span class="tag tag--free">Free · runs on your laptop</span>
+    </div>
+    <h1>Argo CD, and promotion by pull request</h1>
+    <p>The pipeline in Lesson 2 pushes changes into the cluster. Argo CD turns that around: the cluster pulls its desired state from Git and keeps itself matching it.</p>
+  </header>
+
+  <div class="lesson__body">
+
+    <aside class="callout callout--note">
+      <span class="callout__label">Where you are</span>
+      <p>Lesson 2 built a pipeline that pushes: a job outside the cluster runs Helm against it. This lesson shows the other common shape, where something inside the cluster pulls from Git. You'll run both ideas side by side so you can explain the difference.</p>
+      <p>Everything here runs on your kind cluster and costs nothing. Staging can stay down. You need your project pushed to a public GitHub repository, and the two images from Module 2 loaded in kind.</p>
+    </aside>
+
+    <h2 id="objectives">By the end you can</h2>
+    <ul>
+      <li>Say what GitOps means in two sentences, without the word GitOps.</li>
+      <li>Install Argo CD and describe an Application: where to read from, where to deploy to.</li>
+      <li>Show the difference between manual sync, automated sync, prune, and self-heal.</li>
+      <li>Deploy a new version by merging a pull request, and explain promotion the same way.</li>
+      <li>Compare push and pull deployment, and say when a team would pick each.</li>
+    </ul>
+
+    <nav class="lesson__toc" aria-label="On this page">
+      <strong>On this page</strong>
+      <ol>
+        <li><a href="#idea">The idea, in plain terms</a></li>
+        <li><a href="#loop">The same loop, one level up</a></li>
+        <li><a href="#install">Install Argo CD</a></li>
+        <li><a href="#git">Put the version in Git</a></li>
+        <li><a href="#app">Write the Application</a></li>
+        <li><a href="#policy">Sync policies</a></li>
+        <li><a href="#heal">Drift, and what Argo CD does about it</a></li>
+        <li><a href="#deploy">Deploy by pull request</a></li>
+        <li><a href="#promote">Promotion is the same move</a></li>
+        <li><a href="#compare">Push or pull</a></li>
+        <li><a href="#cleanup">Remove Argo CD completely</a></li>
+        <li><a href="#checkin">Check-in</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="idea">The idea, in plain terms</h2>
+    <p>Keep a description of what should be running in a Git repository. Run a program in the cluster that reads it and makes the cluster match. To change what's running, change the repository.</p>
+    <p>That practice is called GitOps. The <a href="https://opengitops.dev/">OpenGitOps principles</a> put it in four points: the desired state is declarative, versioned, pulled automatically, and continuously reconciled.</p>
+    <p><a href="https://argo-cd.readthedocs.io/en/stable/">Argo CD</a> is one such program. It describes itself as a declarative, GitOps continuous delivery tool for Kubernetes. The other one you'll hear about is <a href="https://fluxcd.io/flux/">Flux</a>, which does the same job with a different set of objects.</p>
+
+    <h2 id="loop">The same loop, one level up</h2>
+    <p>You already know this pattern. Module 1's first lesson was about it: compare what was asked for with what exists, act on the difference, repeat. A Deployment's controller does that for Pods. Argo CD does it for your whole release, and reads what was asked for from Git.</p>
+
+    <figure class="figure">
+      <ol class="chain">
+        <li><strong>Git</strong> A commit on <code>main</code> holds the chart and a values file.<span class="chain__owns">desired state for the release</span></li>
+        <li><strong>Argo CD</strong> Renders the chart at that commit and compares it with the cluster.<span class="chain__owns">creates and updates objects</span></li>
+        <li><strong>Deployment</strong> The object Argo CD applied. Its controller takes over from here.<span class="chain__owns">owns a ReplicaSet</span></li>
+        <li><strong>Pods</strong> Still created by the ReplicaSet controller, as in Module 1.<span class="chain__owns">run on a node</span></li>
+      </ol>
+      <figcaption class="figure__caption">Argo CD adds one link at the front of a chain you already know. Nothing after the Deployment changes.</figcaption>
+    </figure>
+
+    <p>Argo CD's own vocabulary maps onto Module 1 directly. The <a href="https://argo-cd.readthedocs.io/en/stable/core_concepts/">target state</a> is what Git says. The live state is what the cluster has. An application is <strong>Synced</strong> when they match and <strong>OutOfSync</strong> when they don't.</p>
+
+
+    <h2 id="install">Install Argo CD</h2>
+    <p>Argo CD installs like any other workload: a namespace and a file of manifests. Pin the version in the URL. The install guide recommends <a href="https://argo-cd.readthedocs.io/en/stable/getting_started/">a pinned version over <code>stable</code></a> for anything you'll keep.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl config current-context    # should print kind-scores
+
+kubectl create namespace argocd
+kubectl apply -n argocd --server-side --force-conflicts \
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, trimmed</span>
+      </header>
+      <pre><code>namespace/argocd created
+customresourcedefinition.apiextensions.k8s.io/applications.argoproj.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/applicationsets.argoproj.io serverside-applied
+customresourcedefinition.apiextensions.k8s.io/appprojects.argoproj.io serverside-applied
+serviceaccount/argocd-application-controller serverside-applied
+... (56 more objects: ServiceAccounts, Roles, ClusterRoles, bindings, ConfigMaps, Secrets, Services, Deployments, a StatefulSet, NetworkPolicies)</code></pre>
+      <p class="code-block__note">Real output from kind, Kubernetes 1.37, Argo CD 3.6.7.</p>
+    </figure>
+
+    <p><code>--server-side</code> is required. The guide explains that some of Argo CD's CRDs are <a href="https://argo-cd.readthedocs.io/en/stable/getting_started/">too large for the annotation</a> that client-side <code>kubectl apply</code> writes.</p>
+    <p>Look at the first three lines. Argo CD taught your cluster three new kinds of object. The one you care about is <code>Application</code>. Wait for the Pods, which takes about a minute on the first pull.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n argocd get pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME                                                READY   STATUS    RESTARTS   AGE
+argocd-application-controller-0                     1/1     Running   0          60s
+argocd-applicationset-controller-66bb86dc56-vj6bv   1/1     Running   0          60s
+argocd-dex-server-6b9fc4dcb5-j4ph2                  1/1     Running   0          60s
+argocd-notifications-controller-b9879b4f4-lqzzq     1/1     Running   0          60s
+argocd-redis-858d85dc4f-kdmrk                       1/1     Running   0          60s
+argocd-repo-server-bbbd46774-sr2r4                  1/1     Running   0          60s
+argocd-server-5d696b767d-8r47t                      1/1     Running   0          60s</code></pre>
+    </figure>
+
+    <p>Two of these do the work in this lesson. The <a href="https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/">repo server</a> clones Git and renders manifests. The application controller compares the result with the cluster and acts. The rest are the web UI, single sign-on, notifications, and a cache.</p>
+    <p>This lesson uses <code>kubectl</code> only. Argo CD also has a web UI and its own CLI, and you don't need either to understand it.</p>
+
+    <h2 id="git">Put the version in Git</h2>
+    <p>Argo CD deploys what Git says, so "which version is staging running" has to be a file. Create <code>project/deploy/staging.yaml</code>. It's a Helm values file with only the lines that differ for this environment.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/deploy/staging.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">#   image:
+#     api:
+#       digest: sha256:...
+#     worker:
+#       digest: sha256:...
+image:
+  tag: "0.1.0"
+
+# Plain kind has no load balancer unless cloud-provider-kind is running, so
+# this rehearsal leaves the route out and uses a port-forward.
+gateway:
+  enabled: false</code></pre>
+    </figure>
+
+    <p>The file is small on purpose. The chart's defaults cover everything else, and a small file makes a small, readable diff when the version changes.</p>
+    <p>It's named <code>deploy/staging.yaml</code>, not <code>values-staging.yaml</code>, because the repo's <code>.gitignore</code> excludes that second name. Module 4 generated a file by that name with your account ID in it. This one has nothing private in it and must be committed.</p>
+    <p>Commit it with your chart and push to <code>main</code>. Argo CD can only see what's on GitHub.</p>
+
+    <h2 id="app">Write the Application</h2>
+    <p>The chart expects two Secrets it never creates, as in Module 3. Make the namespace and the Secrets by hand. They're the part of the setup that stays out of Git.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl create namespace gitops-staging
+kubectl -n gitops-staging create secret generic postgres \
+  --from-literal=password="$(openssl rand -hex 16)"
+
+read -rs FEED_KEY        # paste the key, then press Enter. Nothing is shown.
+kubectl -n gitops-staging create secret generic feed --from-literal=key="$FEED_KEY"
+unset FEED_KEY</code></pre>
+    </figure>
+
+    <p>Now the Application. Create <code>project/cluster-setup/argocd/application-staging.yaml</code>. It answers three questions: read from where, deploy to where, and how eagerly.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · project/cluster-setup/argocd/application-staging.yaml</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: scores-staging
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # Replace with your repository. A public repository needs no credentials.
+    repoURL: https://github.com/OWNER/REPO.git
+    targetRevision: main
+    path: project/chart/score-tracker
+    helm:
+      releaseName: scores
+      valueFiles:
+        # Relative to the chart: project/deploy/staging.yaml
+        - ../../deploy/staging.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gitops-staging</code></pre>
+    </figure>
+
+    <ul>
+      <li><code>source</code> is the read side: your repository, the <code>main</code> branch, and the chart's folder. Replace <code>OWNER/REPO</code>.</li>
+      <li><code>helm.valueFiles</code> points at the file you just wrote. The path is relative to the chart, which is why it climbs two folders.</li>
+      <li><code>releaseName</code> is the name the chart's templates see, so objects are still called <code>scores-api</code> and so on.</li>
+      <li><code>destination</code> is the write side: this same cluster, in the namespace you made.</li>
+    </ul>
+    <p>The last block is the sync policy, which the next section is about.</p>
+
+    <figure class="code-block" data-lang="yaml">
+      <header class="code-block__header">
+        <span class="code-block__lang">yaml · application-staging.yaml, continued</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-yaml">  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true</code></pre>
+    </figure>
+
+    <p>If you get stuck, the reference copy is <code>solutions/module-05-team-ready/argocd/application-staging.yaml</code>. Apply yours and give it half a minute.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the repo root</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl apply -f project/cluster-setup/argocd/application-staging.yaml
+kubectl -n argocd get applications
+kubectl -n gitops-staging get pods</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, captured in a namespace named team-a</span>
+      </header>
+      <pre><code>NAME             SYNC STATUS   HEALTH STATUS
+scores-staging   Synced        Healthy
+
+NAME                          READY   STATUS    RESTARTS   AGE
+scores-api-676bbb74b5-cfpr4   1/1     Running   0          26s
+scores-api-676bbb74b5-kpbtf   1/1     Running   0          26s
+scores-postgres-0             1/1     Running   0          26s</code></pre>
+    </figure>
+
+    <p>You ran no <code>helm install</code>. You described where the chart lives, and Argo CD installed it. <strong>Synced</strong> means the cluster matches Git. <strong>Healthy</strong> means the objects report that they work, which is a separate question.</p>
+    <p>Now ask Helm what it knows.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">helm list -n gitops-staging</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output</span>
+      </header>
+      <pre><code>NAME	NAMESPACE	REVISION	UPDATED	STATUS	CHART	APP VERSION</code></pre>
+    </figure>
+
+    <p>The list is empty. Argo CD uses Helm <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/helm/">only to render the chart, with <code>helm template</code></a>. It applies the result itself and keeps its own record. There's no Helm release, so <code>helm history</code> and <code>helm rollback</code> don't apply here. History lives in Git and in the Application.</p>
+
+    <aside class="callout callout--warning">
+      <span class="callout__label">⚠ One deployer per environment</span>
+      <p>This is why the lesson uses a fresh namespace. If you pointed Argo CD at the namespace where <code>helm upgrade</code> or the Lesson 2 pipeline deploys, two tools would manage the same objects with two different records. Pick one deployer for each environment.</p>
+    </aside>
+
+    <hr class="divider">
+
+    <h2 id="policy">Sync policies</h2>
+    <p>The sync policy decides how much Argo CD does without being asked. There are three switches, and their defaults are all the cautious choice.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Setting</th><th>Off, the default</th><th>On</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Setting"><code>automated</code></td><td data-label="Off">A new commit only marks the app OutOfSync. A person presses Sync.</td><td data-label="On">A new commit is applied automatically.</td></tr>
+          <tr><td data-label="Setting"><code>prune</code></td><td data-label="Off">An object removed from Git <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/">stays in the cluster</a>.</td><td data-label="On">An object removed from Git is deleted from the cluster.</td></tr>
+          <tr><td data-label="Setting"><code>selfHeal</code></td><td data-label="Off">A change made directly in the cluster <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/">doesn't trigger a sync</a>.</td><td data-label="On">A change made directly in the cluster is reverted.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Try the combinations before you try them on a cluster.</p>
+  </div>
+
+  <div class="lesson__wide">
+    <section class="tool-frame" aria-labelledby="sync-title">
+      <p class="tool-frame__title">
+        <span id="sync-title">Sync policy simulator</span>
+        <span class="tag">Simulation, rules from the Argo CD docs</span>
+      </p>
+
+      <div class="btn-row">
+        <label class="switch"><input type="checkbox" id="sp-auto" checked> automated</label>
+        <label class="switch"><input type="checkbox" id="sp-prune"> prune</label>
+        <label class="switch"><input type="checkbox" id="sp-heal"> selfHeal</label>
+      </div>
+
+      <div class="btn-row" role="group" aria-label="Things that can happen">
+        <button class="btn" type="button" id="sp-commit">Merge a new image tag to Git</button>
+        <button class="btn" type="button" id="sp-drift">kubectl scale to 5 in the cluster</button>
+        <button class="btn" type="button" id="sp-hpa">Remove the HPA from Git</button>
+        <button class="btn btn--primary" type="button" id="sp-sync">Sync by hand, with prune</button>
+        <button class="btn btn--ghost" type="button" id="sp-reset">Reset</button>
+      </div>
+
+      <div class="readout">
+        <span><strong id="sp-git"></strong>Git (target state)</span>
+        <span><strong id="sp-live"></strong>cluster (live state)</span>
+      </div>
+      <p class="verdict" id="sp-status" role="status" aria-live="polite"></p>
+      <ul class="event-log" id="sp-log" aria-label="What happened, newest first"></ul>
+    </section>
+  </div>
+
+  <div class="lesson__body">
+    <p>Here are three things to try. Turn <code>automated</code> off and merge a tag: nothing moves until you sync. Turn it on with <code>selfHeal</code> off and scale by hand: the drift is reported but not fixed. Remove the HPA from Git with <code>prune</code> off: it stays in the cluster.</p>
+    <p>Your Application turns all three on, which is the usual choice for staging. For prod, many teams leave <code>automated</code> off, so a merge prepares the change and a person presses the button.</p>
+
+    <h2 id="heal">Drift, and what Argo CD does about it</h2>
+    <p>Now try it on the real cluster. Change the cluster behind Git's back, the way someone does during an incident.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n gitops-staging scale deployment scores-api --replicas=5
+sleep 20
+kubectl -n gitops-staging get deployment scores-api
+kubectl -n gitops-staging get events \
+  --field-selector involvedObject.kind=Deployment,involvedObject.name=scores-api</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, captured in a namespace named team-a, older events trimmed</span>
+      </header>
+      <pre><code>deployment.apps/scores-api scaled
+NAME         READY   UP-TO-DATE   AVAILABLE   AGE
+scores-api   2/2     2            2           60s
+LAST SEEN   TYPE     REASON              OBJECT                  MESSAGE
+60s         Normal   ScalingReplicaSet   deployment/scores-api   Scaled up replica set scores-api-676bbb74b5 from 0 to 2
+22s         Normal   ScalingReplicaSet   deployment/scores-api   Scaled up replica set scores-api-676bbb74b5 from 2 to 5
+21s         Normal   ScalingReplicaSet   deployment/scores-api   Scaled down replica set scores-api-676bbb74b5 from 5 to 2</code></pre>
+    </figure>
+
+    <p>The Deployment went up to five, and one second later back to two, because Git says two. Deleting an object gets the same treatment: on the test cluster, a deleted <code>scores-api</code> Service was recreated right away.</p>
+    <p>This is the Module 1 lesson again, one level up. Deleting Pods didn't stop an app because the Deployment still asked for them. Editing a Deployment doesn't stick now because Git still asks for the old one. To change what runs, change the owner. Here the owner is a file in Git.</p>
+
+    <aside class="callout callout--note">
+      <span class="callout__label">The trade-off</span>
+      <p>Self-heal makes "what's in Git is what's running" true at all times. It also means a quick fix with <code>kubectl</code> during an incident gets undone in seconds. Teams that turn it on agree that the fast path in an emergency is a commit, or pausing sync on that one Application first.</p>
+    </aside>
+
+    <h2 id="deploy">Deploy by pull request</h2>
+    <p>Ship a new version without touching the cluster. First make the version exist. On kind that means building it and loading it onto the node, as in Module 2.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash · from the repo root</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">docker build -t score-api:0.1.1 project/services/api
+docker build -t score-worker:0.1.1 project/services/worker
+kind load docker-image score-api:0.1.1 score-worker:0.1.1 --name scores</code></pre>
+    </figure>
+
+    <p>Then change one line, on a branch, and open a pull request.</p>
+
+    <figure class="code-block" data-lang="diff">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · project/deploy/staging.yaml</span>
+      </header>
+      <pre><code>  image:
+<span class="diff-del">-   tag: "0.1.0"</span><span class="diff-add">+   tag: "0.1.1"</span></code></pre>
+    </figure>
+
+    <p>That diff is the whole deploy. A reviewer can read it in five seconds, <code>ci.yml</code> runs on it, and the merge is the release. Merge it.</p>
+    <p>Argo CD <a href="https://argo-cd.readthedocs.io/en/stable/faq/">polls Git about every three minutes</a> by default. You can wait, or ask for a refresh now with an annotation.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n argocd annotate application scores-staging \
+  argocd.argoproj.io/refresh=normal --overwrite
+
+kubectl -n gitops-staging rollout status deployment/scores-api
+kubectl -n gitops-staging get deployment scores-api \
+  -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+kubectl -n argocd get application scores-staging \
+  -o jsonpath='{range .status.history[*]}{.id}{"  "}{.revision}{"  "}{.deployedAt}{"\n"}{end}'</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, captured in a namespace named team-a</span>
+      </header>
+      <pre><code>deployment "scores-api" successfully rolled out
+score-api:0.1.1
+0  ef585e8191766b915aff2a2d85c0aaff4631668c  2026-12-24T21:08:45Z
+1  8802b8aabcc24db436e1bd445b19a8aa27b607ff  2026-12-24T21:10:12Z</code></pre>
+      <p class="code-block__note">The last two lines are the Application's history: each deploy, and the Git commit it came from. Your commit hashes will differ.</p>
+    </figure>
+
+    <p>Every deploy is now a commit hash. "What changed on Tuesday?" is <code>git log project/deploy/staging.yaml</code>. Rolling back is <code>git revert</code> and a merge.</p>
+    <p>Prune works the same way. On the test cluster, the commit that changed the tag also set <code>api.autoscaling.enabled: true</code>, and Argo CD created the HorizontalPodAutoscaler. The next commit removed that line, and Argo CD deleted it.</p>
+
+    <h2 id="promote">Promotion is the same move</h2>
+    <p>Promotion means taking the exact thing that passed in staging and running it in prod. With this layout, it's a second file and a second Application.</p>
+    <ul>
+      <li><code>project/deploy/prod.yaml</code> holds what prod runs.</li>
+      <li>A second Application, <code>scores-prod</code>, points at that file and at prod's destination.</li>
+      <li>To promote, open a pull request that copies the version line from <code>staging.yaml</code> into <code>prod.yaml</code>.</li>
+    </ul>
+    <p>On EKS the line you copy is a digest, not a tag. Module 4 deployed by digest because a digest names exact bytes, and that's what makes "the same thing" checkable. The promotion pull request looks like this.</p>
+
+    <figure class="code-block" data-lang="diff">
+      <header class="code-block__header">
+        <span class="code-block__lang">diff · project/deploy/prod.yaml, on EKS</span>
+      </header>
+      <pre><code>  image:
+    api:
+<span class="diff-del">-     digest: sha256:&lt;what prod runs today&gt;</span><span class="diff-add">+     digest: sha256:&lt;what passed in staging&gt;</span>    worker:
+<span class="diff-del">-     digest: sha256:&lt;what prod runs today&gt;</span><span class="diff-add">+     digest: sha256:&lt;what passed in staging&gt;</span></code></pre>
+    </figure>
+
+    <p>Nothing is rebuilt. The approval for a production release is a pull request review, which your team already knows how to do. Branch protection decides who may approve it.</p>
+    <p>You'll run a real promotion in Module 6, once there's a prod cluster. Two details for then:</p>
+    <ul>
+      <li><strong>Account-specific values stay out of Git.</strong> The registry address and ARNs go in the Application itself, under <code>helm.valuesObject</code>, in a file you don't commit. Argo CD's <a href="https://argo-cd.readthedocs.io/en/stable/user-guide/helm/">order of precedence</a> puts <code>valuesObject</code> above <code>valueFiles</code>. The shape is in <code>solutions/module-05-team-ready/argocd/application-eks.example.yaml</code>.</li>
+      <li><strong>EKS can run Argo CD for you.</strong> AWS offers <a href="https://docs.aws.amazon.com/eks/latest/userguide/argocd.html">Argo CD as a managed EKS capability</a>. The Application you wrote here is the same object either way.</li>
+    </ul>
+
+    <h2 id="compare">Push or pull</h2>
+    <p>You've now built both. Here's how they differ.</p>
+    <p>If you come from ECS, push is the model you know. A change reaches an ECS service when a pipeline or a person <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html">updates the service</a>. Pull is the new idea here.</p>
+
+    <div class="table-wrap">
+      <table class="table--stack">
+        <thead><tr><th>Question</th><th>Push: the Lesson 2 workflow</th><th>Pull: Argo CD</th></tr></thead>
+        <tbody>
+          <tr><td data-label="Question">Who holds cluster credentials?</td><td data-label="Push">The pipeline, through an IAM role and an access entry.</td><td data-label="Pull">Nobody outside. Argo CD runs in the cluster and reaches out to Git.</td></tr>
+          <tr><td data-label="Question">What triggers a deploy?</td><td data-label="Push">A workflow run.</td><td data-label="Pull">A commit that changes the target state.</td></tr>
+          <tr><td data-label="Question">What happens to manual changes?</td><td data-label="Push">They stay until the next deploy overwrites them.</td><td data-label="Pull">They're reported, and reverted if self-heal is on.</td></tr>
+          <tr><td data-label="Question">Where's the record of what's deployed?</td><td data-label="Push">Helm history in the cluster, plus workflow logs.</td><td data-label="Pull">Git history, plus the Application's status.</td></tr>
+          <tr><td data-label="Question">What do you have to run?</td><td data-label="Push">Nothing extra.</td><td data-label="Pull">Argo CD: seven Pods, upgrades, and its own access control.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Neither is better in every case. A small team with one or two clusters often stays with push, because there's nothing extra to operate and the pipeline is already there. Teams tend to move to pull when they have many clusters or many services, when auditors ask "prove what was running", or when they don't want CI to hold any path into production.</p>
+    <p>Many do both. CI builds the image and opens the pull request that changes the digest. Argo CD does the deploy. Module 6 promotes through the pipeline and shows the pull request version next to it, so you can argue either side.</p>
+
+    <h2 id="cleanup">Remove Argo CD completely</h2>
+    <p>Argo CD added cluster-wide objects, so cleanup is more than deleting a namespace. Go in this order. Start with the Application.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl -n argocd delete application scores-staging
+kubectl -n gitops-staging get deployment,statefulset</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, captured in a namespace named team-a</span>
+      </header>
+      <pre><code>application.argoproj.io "scores-staging" deleted from argocd namespace
+NAME                         READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/scores-api   2/2     2            2           2m55s
+
+NAME                               READY   AGE
+statefulset.apps/scores-postgres   1/1     2m55s</code></pre>
+    </figure>
+
+    <p>The app is still running. Deleting an Application <a href="https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/">doesn't delete what it manages</a> unless the Application carries Argo CD's resources finalizer. That's a safe default, and worth knowing before you delete one in prod and expect the workload to go with it.</p>
+    <p>Now remove the workload, Argo CD, and its cluster-wide objects, then check that nothing is left.</p>
+
+    <figure class="code-block" data-lang="bash">
+      <header class="code-block__header">
+        <span class="code-block__lang">bash</span>
+        <button class="code-block__copy" type="button">Copy</button>
+      </header>
+      <pre><code class="language-bash">kubectl delete namespace gitops-staging
+
+kubectl delete -n argocd \
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml
+kubectl delete namespace argocd
+
+kubectl get crd,clusterrole,clusterrolebinding -o name | grep -i argo</code></pre>
+    </figure>
+
+    <figure class="code-block" data-lang="text">
+      <header class="code-block__header">
+        <span class="code-block__lang">output, trimmed to the end</span>
+      </header>
+      <pre><code>networkpolicy.networking.k8s.io "argocd-server-network-policy" deleted from argocd namespace
+namespace "argocd" deleted</code></pre>
+      <p class="code-block__note">The last command printed nothing on the test cluster, which is what you want: no CRDs, ClusterRoles, or ClusterRoleBindings left behind.</p>
+    </figure>
+
+    <p>Keep <code>project/deploy/</code> and the Application file in your repo. They cost nothing, and Module 6 comes back to the idea.</p>
+
+    <hr class="divider">
+
+    <h2 id="checkin">Check-in</h2>
+    <p>Three quick ones, phrased the way an interviewer might ask them.</p>
+
+    <form class="quiz" id="quiz">
+      <fieldset data-answer="b">
+        <legend>1. With automated sync and self-heal on, someone runs <code>kubectl scale deployment scores-api --replicas=5</code>. What happens?</legend>
+        <label><input type="radio" name="q1" value="a"> <span>It stays at 5 until the next commit to Git.</span></label>
+        <label><input type="radio" name="q1" value="b"> <span>Argo CD sees the live state differs from Git and sets it back to what Git says.</span></label>
+        <label><input type="radio" name="q1" value="c"> <span>Argo CD commits <code>replicas: 5</code> to Git so the two match.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Git is the desired state. Argo CD never writes to Git to match the cluster." data-wrong="Not quite. Think about which side is the source of truth, and look at the events you captured."></p>
+      </fieldset>
+
+      <fieldset data-answer="a">
+        <legend>2. An Application deployed your chart. Why does <code>helm list</code> show nothing in that namespace?</legend>
+        <label><input type="radio" name="q2" value="a"> <span>Argo CD only uses Helm to render the chart, then applies the manifests and tracks them itself.</span></label>
+        <label><input type="radio" name="q2" value="b"> <span>The release is stored in the <code>argocd</code> namespace.</span></label>
+        <label><input type="radio" name="q2" value="c"> <span>The install failed, and Argo CD is hiding it.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. No Helm release exists, so helm history and helm rollback don&#x27;t apply. History is in Git." data-wrong="Not quite. Argo CD runs helm template, not helm install."></p>
+      </fieldset>
+
+      <fieldset data-answer="c">
+        <legend>3. How do you promote a tested version from staging to prod in this layout?</legend>
+        <label><input type="radio" name="q3" value="a"> <span>Rebuild the image from the same commit and tag it <code>prod</code>.</span></label>
+        <label><input type="radio" name="q3" value="b"> <span>Run <code>helm upgrade</code> against prod from your laptop.</span></label>
+        <label><input type="radio" name="q3" value="c"> <span>Open a pull request that copies the tested digest from the staging values file to the prod values file.</span></label>
+        <p class="quiz__feedback" role="status" data-right="Right. Same bytes, a reviewable diff, and the merge is the approval." data-wrong="Not quite. Promotion means running the exact thing that was tested, and leaving a record of who approved it."></p>
+      </fieldset>
+
+    </form>
+
+    <aside class="callout callout--question">
+      <span class="callout__label">Say it out loud</span>
+      <p>"What's GitOps, and would you use it for this project?" Answer in under two minutes, without notes. Give one reason for and one against, for a team of four with two clusters. Then compare with the recap. If you're working with your tutor, give your answer there and ask for pushback.</p>
+    </aside>
+
+    <h2 id="recap">Recap</h2>
+    <ul>
+      <li>GitOps: the desired state lives in Git, and an agent in the cluster keeps the cluster matching it.</li>
+      <li>It's the reconciliation loop from Module 1, with Git as the spec and the whole release as the object.</li>
+      <li>An Application names a source (repo, revision, path, values) and a destination (cluster, namespace).</li>
+      <li>Automated sync applies new commits. Prune deletes what Git no longer has. Self-heal reverts direct changes. All three are off unless you ask.</li>
+      <li>Argo CD renders charts with <code>helm template</code>. There's no Helm release, and history is Git history.</li>
+      <li>A deploy is a merged change to a values file. Promotion is the same change in the next environment's file.</li>
+      <li>Push needs nothing extra and holds credentials in CI. Pull runs an agent and keeps credentials in the cluster. Teams pick by size, audit needs, and how much they want to operate.</li>
+    </ul>
+
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" data-complete-lesson="m5-l3" aria-pressed="false">Mark this lesson complete</button>
+    </div>
+
+    <details class="lesson__sources">
+      <summary>Sources for this lesson (9)</summary>
+      <ul>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/">Argo CD: Overview</a>. The Argo CD Authors, argo-cd.readthedocs.io. What Argo CD is.</li>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/getting_started/">Getting Started</a>. The Argo CD Authors, argo-cd.readthedocs.io. The install command, pinned versions, and why server-side apply.</li>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/core_concepts/">Core Concepts</a>. The Argo CD Authors, argo-cd.readthedocs.io. Target state, live state, sync status, and health.</li>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/">Automated Sync Policy</a>. The Argo CD Authors, argo-cd.readthedocs.io. Automated sync, prune, and self-heal defaults.</li>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/user-guide/helm/">Helm</a>. The Argo CD Authors, argo-cd.readthedocs.io. <code>helm template</code> only, value files, and value precedence.</li>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/">Declarative Setup</a>. The Argo CD Authors, argo-cd.readthedocs.io. The Application object and the deletion finalizer.</li>
+        <li><a href="https://argo-cd.readthedocs.io/en/stable/faq/">FAQ</a>. The Argo CD Authors, argo-cd.readthedocs.io. The default polling interval.</li>
+        <li><a href="https://opengitops.dev/">OpenGitOps</a>. The OpenGitOps Project, CNCF. The four GitOps principles.</li>
+        <li><a href="https://docs.aws.amazon.com/eks/latest/userguide/argocd.html">Continuous Deployment with Argo CD</a>. Amazon Web Services, EKS User Guide. Argo CD as a managed EKS capability.</li>
+      </ul>
+      <p>Also linked: <a href="https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/">Architectural Overview</a> (Argo CD), <a href="https://fluxcd.io/flux/">Flux documentation</a> (fluxcd.io), and <a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html">Deploy Amazon ECS services by replacing tasks</a> (ECS Developer Guide). Links checked 2026-12-24.</p>
+    </details>
+
+    <nav class="lesson__nav" aria-label="Previous and next lesson">
+      <a class="btn" href="../module-05-team-ready/lesson-02-github-actions-oidc.html">← GitHub Actions to staging with OIDC</a>
+      <a class="btn" href="../module-05-team-ready/lesson-04-metrics-logs-autoscaling.html">Metrics, logs, and autoscaling →</a>
+    </nav>
+  </div>
+</main>
+
+<footer class="site-footer">
+  Designed by Danielle Heberling with <a href="https://claude.com/product/claude-code">Claude Code</a> ·
+  <a href="https://github.com/deeheber">GitHub</a> ·
+  <a href="../credits.html">Credits and sources</a> ·
+  <a href="../style-guide.html">Style guide</a>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-hcl.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+(function () {
+  var el = function (id) { return document.getElementById(id); };
+  var git, live, logEl = el("sp-log");
+
+  function log(msg) {
+    var li = document.createElement("li");
+    li.textContent = msg;
+    logEl.insertBefore(li, logEl.firstChild);
+    while (logEl.children.length > 12) logEl.removeChild(logEl.lastChild);
+  }
+
+  function describe(s, withReplicas) {
+    return "tag " + s.tag + (withReplicas ? ", " + s.replicas + " replicas" : ", 2 replicas") + (s.hpa ? ", HPA" : ", no HPA");
+  }
+
+  function inSync() { return git.tag === live.tag && live.replicas === 2 && git.hpa === live.hpa; }
+
+  // A sync applies everything Git has. It only deletes when prune is allowed.
+  function sync(prune, who) {
+    var did = [];
+    if (git.tag !== live.tag) { live.tag = git.tag; did.push("rolled out tag " + git.tag); }
+    if (live.replicas !== 2) { live.replicas = 2; did.push("set replicas back to 2"); }
+    if (git.hpa && !live.hpa) { live.hpa = true; did.push("created the HPA"); }
+    if (!git.hpa && live.hpa) {
+      if (prune) { live.hpa = false; did.push("pruned the HPA"); }
+      else did.push("left the HPA in place (prune is off)");
+    }
+    log(who + ": " + (did.length ? did.join(", ") : "nothing to do"));
+  }
+
+  function react(cause) {
+    var auto = el("sp-auto").checked, prune = el("sp-prune").checked, heal = el("sp-heal").checked;
+    if (inSync()) { render(); return; }
+    if (!auto) log("OutOfSync after " + cause + ". Automated sync is off, so Argo CD waits for a person.");
+    else if (cause === "a change in the cluster" && !heal) log("OutOfSync after " + cause + ". Self-heal is off, so the drift is reported and left alone.");
+    else sync(prune, "automated sync");
+    render();
+  }
+
+  function render() {
+    el("sp-git").textContent = describe(git, false);
+    el("sp-live").textContent = describe(live, true);
+    var ok = inSync(), s = el("sp-status");
+    s.setAttribute("data-state", ok ? "ok" : "bad");
+    s.textContent = ok ? "\u2713 Synced" : "\u2715 OutOfSync";
+    el("sp-hpa").textContent = git.hpa ? "Remove the HPA from Git" : "Add the HPA back in Git";
+  }
+
+  function reset() {
+    git = { tag: "0.1.0", hpa: true };
+    live = { tag: "0.1.0", replicas: 2, hpa: true };
+    logEl.textContent = "";
+    render();
+  }
+
+  el("sp-commit").addEventListener("click", function () {
+    var n = Number(git.tag.split(".")[2]) + 1;
+    git.tag = "0.1." + n;
+    log("Git: merged a pull request that sets tag " + git.tag);
+    react("a commit");
+  });
+  el("sp-drift").addEventListener("click", function () {
+    live.replicas = 5;
+    log("Cluster: someone ran kubectl scale --replicas=5");
+    react("a change in the cluster");
+  });
+  el("sp-hpa").addEventListener("click", function () {
+    git.hpa = !git.hpa;
+    log("Git: merged a pull request that " + (git.hpa ? "adds" : "removes") + " the HPA");
+    react("a commit");
+  });
+  el("sp-sync").addEventListener("click", function () { sync(true, "manual sync"); render(); });
+  el("sp-reset").addEventListener("click", reset);
+  ["sp-auto", "sp-prune", "sp-heal"].forEach(function (id) {
+    el(id).addEventListener("change", function () { react("a policy change"); });
+  });
+  reset();
+
+  document.querySelectorAll("#quiz fieldset").forEach(function (fs) {
+    var fb = fs.querySelector(".quiz__feedback");
+    fs.addEventListener("change", function (e) {
+      var right = e.target.value === fs.getAttribute("data-answer");
+      fb.setAttribute("data-state", right ? "right" : "wrong");
+      fb.textContent = (right ? "\u2713 " : "\u2715 ") + fb.getAttribute(right ? "data-right" : "data-wrong");
+    });
+  });
+})();
+</script>
+</body>
+</html>
