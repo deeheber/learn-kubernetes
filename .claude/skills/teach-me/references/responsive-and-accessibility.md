@@ -72,7 +72,7 @@ Without the second piece — an explicit target — fall back to Tutor Mode or S
    - **What works** — things that already serve the target audience
    - **What needs change** — concrete problems with proposed fixes
    - **What's a redesign** — places where retrofitting is more expensive than rebuilding
-4. **Estimate cost.** Like Setup Mode, lead with a token / dollar estimate for the conversion: "small retrofit (~$0.10)", "medium retrofit (~$0.40)", "rebuild with reused content (~$0.70)".
+4. **Estimate cost.** Like Setup Mode, lead with a token estimate for the conversion, sized as a small retrofit, a medium retrofit, or a rebuild with reused content.
 5. **Wait for direction.** Don't start editing. The audit is the deliverable; the user decides whether to proceed.
 6. **If they proceed:** make changes primarily in `theme.css` and template-level files first (one change, propagates everywhere), then content-level changes per page. Update `style-guide.html` to reflect the new variant.
 

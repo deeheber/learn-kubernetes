@@ -55,15 +55,17 @@ The reason for the front-loading: every additional pause point is a place the le
 
 **The very first thing you output — before anything else — is the cost estimate.** Then the rest of Phase 0 follows naturally in the same message or the next one.
 
-| Scope | Approx. tokens | Cost at ~$0.003/1K output tokens (Sonnet) |
-|---|---|---|
-| Light (2–3 modules, minimal tools) | ~30,000–60,000 | ~$0.10–0.20 |
-| Moderate (4–6 modules, several interactive tools) | ~80,000–150,000 | ~$0.25–0.45 |
-| Comprehensive (6+ modules, rich interactives, virtual instruments/studios) | ~150,000–300,000+ | ~$0.45–0.90+ |
+| Scope | Approx. output tokens |
+|---|---|
+| Light (2–3 modules, minimal tools) | ~30,000–60,000 |
+| Moderate (4–6 modules, several interactive tools) | ~80,000–150,000 |
+| Comprehensive (6+ modules, rich interactives, virtual instruments/studios) | ~150,000–300,000+ |
+
+Add a dollar figure only if you have the current output price of the model you are running on.
 
 Open like this:
 
-> "Before I start: this looks like a moderate build — probably around 100,000 tokens, ~$0.30 at current rates. To make this a single-conversation build instead of lots of back-and-forth, I'm going to ask a handful of framing questions up front, then a deeper interview about how you learn, then I'll generate one preview before doing the full build. Sound good?"
+> "Before I start: this looks like a moderate build — probably around 100,000 output tokens. To make this a single-conversation build instead of lots of back-and-forth, I'm going to ask a handful of framing questions up front, then a deeper interview about how you learn, then I'll generate one preview before doing the full build. Sound good?"
 
 Wait for the go-ahead. Then ask the **framing questions** — woven into a paragraph, not numbered:
 
@@ -423,8 +425,6 @@ Opinion / experience framing → no citation needed, but explicitly tagged as pe
 
 ### Image / video / audio licensing
 
-(Continued from the original embedding rules.)
-
 **Only embed content — images, videos, audio — when you can verify the license explicitly permits it.** If you cannot confirm the license, link instead of embed.
 
 **Safe to embed:**
@@ -629,7 +629,7 @@ Workflow:
 1. **Confirm the target** — repeat back what you understood.
 2. **Read the repo** — `dashboard.html`, `assets/theme.css`, `style-guide.html`, sample 2–3 lesson pages, 1 tool page. Don't read every file.
 3. **Produce an audit report** with three columns: *what works*, *what needs change*, *what's a redesign*.
-4. **Estimate cost** — like Setup Mode, lead with token/dollar estimate for the conversion.
+4. **Estimate cost** — like Setup Mode, lead with a token estimate for the conversion.
 5. **Wait for direction.**
 6. **If they proceed:** make changes in `theme.css` and shared templates first (one edit, propagates), then per-page content changes. Update `style-guide.html` to document the new variant.
 
@@ -871,7 +871,7 @@ Every visual decision lives in `assets/theme.css`. Lessons consume tokens, never
 A 2,000-word screen of unbroken prose fails regardless of how good the content is. Apply the standards in `references/reader-friendly-formatting.md` — capped prose width, paragraph splits, varied chunking devices, code-block treatment.
 
 ### Interactivity inside lessons, not just elsewhere
-Every module gets at least one embedded interactive moment. A curriculum where the only interactivity is a tool page didn't actually achieve the engagement goal.
+Every lesson gets at least one embedded interactive moment. A curriculum where the only interactivity is a tool page didn't actually achieve the engagement goal.
 
 ### Honor the device choice
 If the learner said "phone", every page must work at 375px. If they said "responsive", verify all three breakpoints.
